@@ -46,6 +46,17 @@ Pending ──► Processing ──► Completed
 
 ---
 
+## Read-only queries
+
+These entry points do not mutate state and do not require admin auth, so a
+client can call them to discover contract state before submitting a write:
+
+- `get_pause_state() -> PauseState` — returns the current pause flag and, if
+  available, the reason recorded when the pause was engaged (issue #470). This
+  lets callers — including those relying on assistive tech to read the result —
+  learn the pause state up front, rather than discovering it only via a
+  rejected `register_callback` / `withdraw_treasury` call (`ContractPaused`).
+
 ## Module layout
 
 ```
@@ -261,9 +272,29 @@ PR review or release cadence.
 - **Subscriber-facing diffs:** [`CHANGELOG.md` → Event schema](./CHANGELOG.md#event-schema)
   only — separate from general code notes.
 
-Live emitters today: `init`, `reg`, `status`, `done`, `fail`, `propose`,
-`admin`, `relay`, `pause`, `upgrade` — the full catalogue in `EVENTS.md` is
-wired.
+The authoritative list of topics the contract can emit is the set of
+`pub const … Symbol` declarations in `src/events.rs`. Every topic named here
+exists as a constant there; do not subscribe to a topic that has no matching
+constant.
+
+| Constant (src/events.rs) | Topic string | Emitting entry-point(s) |
+|--------------------------|--------------|-------------------------|
+| `TOPIC_INIT` | `"init"` | `initialize` |
+| `UPGRADE_TOPIC` | `"upgrade"` | `upgrade` |
+| `GUARDIAN_REVOKE_TOPIC` | `"guardian_revoke"` | guardian revocation entry-point |
+| `RELAY_TOPIC` | `"relay"` | `set_relay_signer` |
+| `REG_TOPIC` | `"reg"` | `register_callback` |
+| `FAIL_TOPIC` | `"fail"` | `fail_transaction` |
+| `CANCEL_TOPIC` | `"cancel"` | `cancel_transaction` |
+| `FORWARDING_INTENT` | `"fwd_intent"` | `set_forwarding_route` |
+| `COLLATERAL_BONDED` | `"bonded"` | `bond_collateral` |
+| `COLLATERAL_UNBONDED` | `"unbonded"` | `unbond_collateral` |
+| `UNBOND_CLAIMED` | `"claimed"` | `claim_unbond` |
+| *(string literal)* | `"status"` | `start_processing`, `complete_transaction` |
+| *(string literal)* | `"done"` | `complete_transaction` |
+
+The full catalogue with payload shapes and ordering guarantees is in
+[`EVENTS.md`](./EVENTS.md).
 
 ## Handsoff notes
 
@@ -324,3 +355,6 @@ wired.
 
 <!-- handsoff-issue-199 -->
 - #199: Restore entry points lost in the #176–#197 squash merges (un-quarantine 21 tests)
+
+<!-- handsoff-issue-442 -->
+- #442: Treasury withdrawal reports success when the balance read fails
