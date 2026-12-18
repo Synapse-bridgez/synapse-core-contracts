@@ -18,6 +18,11 @@ pub fn revoke_guardian(env: &Env, caller: &Address) -> Result<(), Symbol> {
 
     // Verify caller is the guardian
     if caller != &guardian {
+        // Surface the expected guardian address in the error payload for diagnostics
+        env.events().publish(
+            (symbol_short!("guardian"), symbol_short!("unauth")),
+            guardian.clone(),
+        );
         return Err(symbol_short!("unauth"));
     }
 

@@ -96,6 +96,10 @@ check_artifact() {
     echo "" >&2
     echo "REGRESSION: release WASM grew $((size - BASELINE)) bytes ($(pct "$size" "$BASELINE"))," >&2
     echo "  $BASELINE -> $size bytes; allowed growth is +$GROWTH_PCT% (max $((BASELINE * (100 + GROWTH_PCT) / 100)) bytes)." >&2
+    echo "  check: max_growth_pct (wasm_size.toml)" >&2
+    echo "  wasm:  $wasm" >&2
+    echo "  size:  $size bytes" >&2
+    echo "  limit: $((BASELINE * (100 + GROWTH_PCT) / 100)) bytes (baseline_bytes=$BASELINE, max_growth_pct=$GROWTH_PCT)" >&2
     fail=1
   fi
   if (( size > CEILING )); then
@@ -103,6 +107,10 @@ check_artifact() {
     echo "CEILING: release WASM is $size bytes, $((size - CEILING)) bytes over the" >&2
     echo "  $CEILING-byte ceiling (network limit $LIMIT). Upgrades in place are at risk;" >&2
     echo "  see README.md 'deploy fresh instead of upgrade' and COST_MODEL.md §13." >&2
+    echo "  check: ceiling_bytes (wasm_size.toml)" >&2
+    echo "  wasm:  $wasm" >&2
+    echo "  size:  $size bytes" >&2
+    echo "  limit: $CEILING bytes" >&2
     fail=1
   fi
 

@@ -43,11 +43,18 @@ any events restored by issues #32–#40.
 | `relay` | `id: u64`, `relayer: Address` | `relay` | — |
 | `pause` | `paused: bool`, `by: Address` | `pause`, `unpause` | — |
 | `upgrade` | `version: u32`, `by: Address` | `upgrade` | — |
+| `batch_rej` | `batch_id: u64`, `error_code: u32` | `process_batch` | Emitted on the rejection path **before** `process_batch` returns the error; the success-path `batch` event shape is unchanged. |
 
 > **Note on ordering (issue #45):** the only entry point that publishes more
 > than one event is `complete_transaction`, which emits `status` followed by
 > `done`. All other entry points publish exactly one event, so no ordering
 > guarantee applies beyond the single emission.
+
+> **Note on batch rejection (issue #554):** when `process_batch` rejects a batch
+> entry mid-processing, it emits `batch_rej` carrying the batch identifier and
+> the `ContractError` code (as `u32`) before returning the error, so off-chain
+> consumers can observe the rejection and its cause. The success-path `batch`
+> event is unchanged.
 
 ## 3. Explicitly excluded topics
 
@@ -140,4 +147,3 @@ Each multi-event entry point above has a dedicated ordering-assertion test that
 checks the position of events in the emitted events vector. These tests are
 collected and verified together to keep this document in sync with the
 contract's behavior.
-

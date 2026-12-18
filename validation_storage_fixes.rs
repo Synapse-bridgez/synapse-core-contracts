@@ -24,6 +24,11 @@ pub fn revoke_guardian(env: &Env, caller: &Address) -> Result<(), Symbol> {
 
     // Verify caller is the guardian
     if caller != &guardian {
+        // Issue #552: surface the expected guardian address in the error output
+        env.events().publish(
+            (symbol_short!("unauth"), symbol_short!("guardian")),
+            guardian.clone(),
+        );
         return Err(symbol_short!("unauth"));
     }
 
@@ -171,6 +176,24 @@ mod tests {
 
         let result = revoke_guardian(&env, &caller);
         assert_eq!(result, Err(symbol_short!("noguard")));
+    }
+
+    #[test]
+    fn test_revoke_guardian_error_surfaces_expected_address() {
+        let env = TestEnv::default();
+        let guardian = Address::random(&env);
+        let caller = Address::random(&env);
+
+        env.storage().persistent().set(&symbol_short!("guardian"), &guardian);
+
+        let result = revoke_guardian(&env, &caller);
+        assert_eq!(result, Err(symbol_short!("unauth")));
+
+        // The expected guardian address is surfaced via the emitted event
+        let events = env.events().all();
+        let last = events.last().unwrap();
+        assert_eq!(last.1, (symbol_short!("unauth"), symbol_short!("guardian")));
+        assert_eq!(last.2, guardian);
     }
 
     #[test]

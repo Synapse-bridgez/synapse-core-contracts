@@ -359,20 +359,31 @@ topic       = "batch"
 emitter_fn  = "batch_processed"
 
 [[event.fields]]
-name = "caller"
-type = "soroban_sdk::Address"
+name = "batch_id"
+type = "String"
 
 [[event.fields]]
-name = "batch_size"
+name = "count"
 type = "u32"
 
 [[event.fields]]
-name = "first_tx_id"
+name = "ledger"
+type = "u32"
+
+# ─────────────────────────────────────────────────────────────────────────────
+
+[[event]]
+struct_name = "EventBatchRejected"
+topic       = "breject"
+emitter_fn  = "batch_rejected"
+
+[[event.fields]]
+name = "batch_id"
 type = "String"
 
 [[event.fields]]
-name = "last_tx_id"
-type = "String"
+name = "error_code"
+type = "u32"
 
 [[event.fields]]
 name = "ledger"

@@ -20,6 +20,10 @@
 # Fix #445: resource_baseline.toml is read once here and its path is passed to
 # the Rust test harness via SYNAPSE_RESOURCE_BASELINE. The file is never
 # re-read per cost entry — the single read at startup covers the whole run.
+#
+# Fix #555: on failure, surface the per-entry `Finding` values produced by the
+# comparison in src/bench_resources.rs (entry name, baseline, measured, delta)
+# instead of a single summary line.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -86,6 +90,11 @@ if printf '%s\n' "$OUTPUT" | grep -q 'PARSE ERROR'; then
   exit 1
 fi
 
+# Collect the per-entry findings emitted by the comparison in
+# src/bench_resources.rs. Each finding line carries the entry name, baseline
+# value, measured value and delta so a regression can be pinpointed directly.
+FINDINGS="$(printf '%s\n' "$OUTPUT" | grep -E 'REGRESSION|FINDING' || true)"
+
 if [[ "$EXPECT_FAIL" -eq 1 ]]; then
   if [[ "$STATUS" -ne 0 ]]; then
     echo "OK: resource gate failed as expected (regression fixture)."
@@ -97,7 +106,12 @@ fi
 
 if [[ "$STATUS" -ne 0 ]]; then
   echo "" >&2
-  echo "ERROR: resource-usage gate failed — see the REGRESSION lines above." >&2
+  if [[ -n "$FINDINGS" ]]; then
+    echo "ERROR: resource-usage gate failed — per-entry findings:" >&2
+    printf '%s\n' "$FINDINGS" >&2
+  else
+    echo "ERROR: resource-usage gate failed — see the REGRESSION lines above." >&2
+  fi
   exit 1
 fi
 

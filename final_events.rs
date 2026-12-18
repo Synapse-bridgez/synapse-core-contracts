@@ -41,27 +41,45 @@ pub fn emit_batch_processed(
     );
 }
 
+// Issue #554: Emit a structured event when a batch is rejected mid-processing.
+pub fn emit_batch_rejected(env: &Env, batch_id: u32, error_code: u32) {
+    env.events().publish(
+        (symbol_short!("batch"), symbol_short!("reject")),
+        (batch_id, error_code),
+    );
+}
+
 pub fn process_batch(
     env: &Env,
     batch_id: u32,
     payloads: &[Vec<u8>],
-) {
+) -> Result<(), u32> {
     // During validation, collect IDs
     let mut tx_ids = Vec::new();
 
     for payload in payloads {
         // Validate and extract ID (once)
-        if let Some(id) = extract_tx_id(payload) {
-            tx_ids.push_back(id);
+        match extract_tx_id(payload) {
+            Some(id) => tx_ids.push_back(id),
+            None => {
+                // Issue #554: emit rejection event before returning the error.
+                let error_code: u32 = 1;
+                emit_batch_rejected(env, batch_id, error_code);
+                return Err(error_code);
+            }
         }
     }
 
     // FIX: Emit using collected IDs (not re-decoding)
     emit_batch_processed(env, batch_id, payloads.len() as u32, &tx_ids);
+    Ok(())
 }
 
 fn extract_tx_id(payload: &[u8]) -> Option<Symbol> {
     // Extract TX ID from payload (simplified)
+    if payload.is_empty() {
+        return None;
+    }
     Some(symbol_short!("tx"))
 }
 
