@@ -5,6 +5,9 @@
 # Each stage is run in order; on failure the stage name is printed before
 # exiting non-zero so contributors know exactly what broke.
 check:
+	@if [ ! -e .git/hooks/pre-commit ]; then \
+		echo "make check: pre-commit hook not installed — run 'make hooks' to install it"; \
+	fi
 	@$(MAKE) --no-print-directory _check-stage STAGE=fmt CMD='cargo fmt --all -- --check'
 	@$(MAKE) --no-print-directory _check-stage STAGE=clippy CMD='cargo clippy --all-targets -- -D warnings'
 	@$(MAKE) --no-print-directory _check-stage STAGE=test CMD='cargo test --verbose'

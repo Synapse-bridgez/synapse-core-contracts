@@ -60,3 +60,30 @@ fn tag_on_unknown_transaction_is_not_found() {
     let result = client.try_add_transaction_tag(&relay, &999u64, &tag);
     assert_eq!(result, Err(Ok(ContractError::NotFound)));
 }
+
+#[test]
+fn unique_tags_at_limit_are_accepted() {
+    let (env, client, _admin, relay) = setup();
+    client.register_callback(&relay, &1u64, &100i128);
+    for i in 0..MAX_TAGS_PER_TRANSACTION {
+        let tag = String::from_str(&env, &format!("tag{}", i));
+        assert_eq!(
+            client.try_add_transaction_tag(&relay, &1u64, &tag),
+            Ok(Ok(()))
+        );
+    }
+}
+
+#[test]
+fn duplicate_tag_at_limit_is_rejected() {
+    let (env, client, _admin, relay) = setup();
+    client.register_callback(&relay, &1u64, &100i128);
+    let dup = String::from_str(&env, "dup");
+    for i in 0..(MAX_TAGS_PER_TRANSACTION - 1) {
+        let tag = String::from_str(&env, &format!("tag{}", i));
+        client.add_transaction_tag(&relay, &1u64, &tag);
+    }
+    client.add_transaction_tag(&relay, &1u64, &dup);
+    let result = client.try_add_transaction_tag(&relay, &1u64, &dup);
+    assert_eq!(result, Err(Ok(ContractError::TagLimitExceeded)));
+}

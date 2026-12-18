@@ -19,6 +19,11 @@ pub fn validate_tags(tags: &[Symbol]) -> Result<(), Symbol> {
         return Err(symbol_short!("toomanytags"));
     }
 
+    // Issue #514: Reject duplicate tags in a transaction
+    if distinct_tags.len() != tags.len() {
+        return Err(symbol_short!("duplicatetag"));
+    }
+
     Ok(())
 }
 
@@ -145,15 +150,15 @@ mod tests {
     use super::*;
 
     #[test]
-    fn test_duplicate_tags_allowed_if_distinct_count_ok() {
+    fn test_duplicate_tags_rejected() {
         let tags = vec![
             symbol_short!("tag1"),
             symbol_short!("tag1"),  // Duplicate
             symbol_short!("tag2"),
         ];
 
-        // Should succeed: only 2 distinct tags
-        assert!(validate_tags(&tags).is_ok());
+        // Should fail: duplicate tag present
+        assert!(validate_tags(&tags).is_err());
     }
 
     #[test]
