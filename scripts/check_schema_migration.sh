@@ -57,4 +57,19 @@ if ! grep -qx "${REPORTED_VERSION}" <<<"${DECLARED_VERSIONS}"; then
     exit 1
 fi
 
+# Run the Rust migration validator so any incompatibility detail (offending
+# field/direction from SchemaDiff/classify_compatibility) is surfaced instead
+# of a generic failure message. The validator's stderr is captured and printed
+# verbatim; its non-zero exit code is preserved.
+VALIDATOR_OUTPUT=""
+if ! VALIDATOR_OUTPUT="$(cargo run --quiet --bin migration_validation -- "${MANIFEST}" 2>&1)"; then
+    echo "error: schema migration validation failed for ${MANIFEST}" >&2
+    if [[ -n "${VALIDATOR_OUTPUT}" ]]; then
+        echo "${VALIDATOR_OUTPUT}" >&2
+    else
+        echo "       (validator produced no diagnostic output)" >&2
+    fi
+    exit 1
+fi
+
 echo "ok: schema_version ${REPORTED_VERSION} is documented in ${MANIFEST}"

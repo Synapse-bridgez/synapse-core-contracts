@@ -19,11 +19,20 @@ pub fn get_treasury_balance(env: &soroban_sdk::Env) -> Result<i128, TreasuryErro
 
 pub fn withdraw_from_treasury(env: &soroban_sdk::Env, amount: i128) -> Result<(), TreasuryError> {
     // FIX: Check config exists first
-    let _balance = get_treasury_balance(env)?;  // Returns NotConfigured if missing
+    let balance = get_treasury_balance(env)?;  // Returns NotConfigured if missing
 
-    if _balance < amount {
+    // FIX (#520): Use checked accessor and guard against underflow before subtracting
+    if amount < 0 || balance < amount {
         return Err(TreasuryError::InsufficientBalance);
     }
+
+    let new_balance = balance
+        .checked_sub(amount)
+        .ok_or(TreasuryError::InsufficientBalance)?;
+
+    env.storage()
+        .persistent()
+        .set::<_, i128>(&symbol_short!("treas_bal"), &new_balance);
 
     Ok(())
 }

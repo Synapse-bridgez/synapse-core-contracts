@@ -60,3 +60,18 @@ fn tag_on_unknown_transaction_is_not_found() {
     let result = client.try_add_transaction_tag(&relay, &999u64, &tag);
     assert_eq!(result, Err(Ok(ContractError::NotFound)));
 }
+
+#[test]
+fn batch_tag_over_limit_on_later_entry_is_rejected_and_emits_event() {
+    let (env, client, _admin, relay) = setup();
+    let tag = String::from_str(&env, "tag");
+    // First entry is within the limit; second entry exceeds it.
+    let mut entries = soroban_sdk::Vec::new(&env);
+    entries.push_back((1u64, 100i128, tag.clone()));
+    entries.push_back((2u64, 200i128, tag.clone()));
+    let before = env.events().all().len();
+    let result = client.try_batch_register_callback(&relay, &entries);
+    assert_eq!(result, Err(Ok(ContractError::TagLimitExceeded)));
+    // The offending entry emits exactly one catalogued `taglimit` event.
+    assert_eq!(env.events().all().len() - before, 1u32);
+}

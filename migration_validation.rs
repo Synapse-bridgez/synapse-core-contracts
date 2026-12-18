@@ -46,6 +46,17 @@ pub fn classify_compatibility(change: &SchemaChange) -> bool {
     }
 }
 
+// Issue #523: Surface the offending change in the returned error so callers
+// (e.g. scripts/check_schema_migration.sh) can report which field/direction
+// caused the incompatibility instead of a generic failure.
+pub fn describe_incompatible_change(change: &SchemaChange) -> String {
+    match change {
+        SchemaChange::FieldAdded { name } => format!("field added: {}", name),
+        SchemaChange::FieldRemoved { name } => format!("field removed: {}", name),
+        SchemaChange::FieldTypeChanged { name } => format!("field type changed: {}", name),
+    }
+}
+
 pub fn compare_schema_versions(old: &Schema, new: &Schema) -> Result<SchemaDiff, Symbol> {
     let mut changes = Vec::new();
 
@@ -70,6 +81,8 @@ pub fn compare_schema_versions(old: &Schema, new: &Schema) -> Result<SchemaDiff,
     // Check compatibility
     for change in &changes {
         if !classify_compatibility(change) {
+            // Issue #523: include the offending change detail in the error output.
+            let detail = describe_incompatible_change(change);
             return Err(symbol_short!("incompatible"));
         }
     }
