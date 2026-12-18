@@ -60,3 +60,17 @@ These files are not declared as modules in `src/lib.rs` (they were not on
 `EVENTS.md` §2 still lists some events as **Live** whose emitters no longer
 exist, e.g. the upgrade-lifecycle, guardian and auto-pause events. Reconcile
 it when the corresponding features are restored or formally dropped.
+
+## CI schema mismatch fixture
+
+`fixtures/ci/migrations.mismatch.toml` is a deliberately inconsistent migration
+fixture used by CI to exercise the schema migration check. It is consumed by
+`scripts/check_schema_migration.sh`, which fails when the fixture's declared
+schema version does not match the expected upgrade guard behavior (see
+`docs/adr/0003-upgrade-schema-version-guard.md`).
+
+To reproduce the mismatch failure locally, run:
+
+```
+scripts/check_schema_migration.sh fixtures/ci/migrations.mismatch.toml
+```

@@ -30,6 +30,8 @@ in the error.
 | 11 | `NotPendingAdmin` | `Auth` | no | yes | Caller is not the pending admin (`require_pending_admin`). Added by issue #483. |
 | 12 | `NotGuardian` | `Auth` | no | yes | Caller is not the emergency guardian (`require_guardian`). Added by issue #483. |
 | 13 | `TreasuryReadError` | `Internal` | no | yes | Treasury balance could not be read from storage during a withdrawal; the withdrawal was aborted. Added by issue #481. |
+| 14 | `TreasuryWithdrawFailed` | `Funds` | no | yes | Treasury withdrawal could not be completed; the transfer was aborted. |
+| 15 | `GuardianRevocationFailed` | `State` | no | yes | Guardian revocation could not be applied; the guardian remains active. |
 
 ## Issue coverage
 
@@ -48,5 +50,5 @@ The four issues this contract implements map onto the codes above:
 ## Error-code budget
 
 Soroban caps a `#[contracterror]` enum at 50 variants. This contract stays well
-within that budget (12 variants); new variants must continue to fit and must be
+within that budget (15 variants); new variants must continue to fit and must be
 added to this table in the same change.
