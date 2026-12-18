@@ -78,6 +78,9 @@ pub enum ContractError {
     /// More than `MAX_TAGS_PER_TRANSACTION` tags were supplied (issue #471).
     /// The supplied count and the limit are emitted in a `taglimit` event.
     TagLimitExceeded = 3,
+    /// A tag contained a byte outside printable ASCII (0x20–0x7E), such as a
+    /// non-ASCII character or a control character (issue #551).
+    InvalidTagCharacter = 4,
     /// `require_admin` failed: caller is not the admin (issue #469).
     NotAdmin = 10,
     /// `require_relay_or_admin` failed: caller is neither relay nor admin.

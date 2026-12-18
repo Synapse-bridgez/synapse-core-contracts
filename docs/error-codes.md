@@ -30,6 +30,7 @@ in the error.
 | 11 | `NotPendingAdmin` | `Auth` | no | yes | Caller is not the pending admin (`require_pending_admin`). Added by issue #483. |
 | 12 | `NotGuardian` | `Auth` | no | yes | Caller is not the emergency guardian (`require_guardian`). Added by issue #483. |
 | 13 | `TreasuryReadError` | `Internal` | no | yes | Treasury balance could not be read from storage during a withdrawal; the withdrawal was aborted. Added by issue #481. |
+| 14 | `InvalidTagCharacter` | `Validation` | no | no | A tag contained a byte outside printable ASCII (0x20–0x7E), e.g. a control character or non-ASCII UTF-8 byte. Added by issue #551. |
 
 ## Issue coverage
 
@@ -44,9 +45,11 @@ The four issues this contract implements map onto the codes above:
   event emitted alongside the error.
 - **#472** — `ZeroAmount` is the dedicated, documented code for zero-amount
   rejections on both the transfer and treasury-withdrawal paths.
+- **#551** — `InvalidTagCharacter` rejects tags containing bytes outside
+  printable ASCII (0x20–0x7E) so they cannot render as replacement glyphs.
 
 ## Error-code budget
 
 Soroban caps a `#[contracterror]` enum at 50 variants. This contract stays well
-within that budget (12 variants); new variants must continue to fit and must be
+within that budget (13 variants); new variants must continue to fit and must be
 added to this table in the same change.

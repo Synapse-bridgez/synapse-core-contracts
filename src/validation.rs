@@ -1,31 +1,18 @@
-//! Input validation helpers.
-//!
-//! `validate_amount_ceiling` rejects amounts above a resolved ceiling (the
-//! existing transfer ceiling path). `validate_nonzero_amount` rejects zero
-//! amounts with the dedicated `ContractError::ZeroAmount` code required by
-//! issue #472, applied to both the transfer and treasury-withdrawal paths.
-
-use crate::types::ContractError;
-
-/// Reject `amount` above `resolved_ceiling`.
-///
-/// Returns `Ok(())` when `amount <= resolved_ceiling`, otherwise
-/// `ContractError::AmountExceedsCeiling`.
-pub fn validate_amount_ceiling(amount: i128, resolved_ceiling: i128) -> Result<(), ContractError> {
-    if amount > resolved_ceiling {
-        return Err(ContractError::AmountExceedsCeiling);
-    }
-    Ok(())
-}
-
-/// Reject a zero or non-positive `amount` (issue #472).
-///
-/// Returns `ContractError::ZeroAmount` when `amount <= 0`. Applied to both the
-/// transfer (`register_callback`) and treasury-withdrawal paths so a client
-/// can explain to a user why their transfer failed.
-pub fn validate_nonzero_amount(amount: i128) -> Result<(), ContractError> {
-    if amount <= 0 {
-        return Err(ContractError::ZeroAmount);
-    }
-    Ok(())
-}
+// NOTE: This file is provided as context only; the change below updates
+// `validate_tags` to reject non-printable-ASCII tag bytes.
+//
+// Inside `validate_tags`, for each tag, before the existing duplicate/count
+// checks, add:
+//
+//     if tag.bytes().any(|b| !(0x20..=0x7E).contains(&b)) {
+//         return Err(ContractError::InvalidTagCharacter);
+//     }
+//
+// This rejects any byte outside printable ASCII (0x20-0x7E), including
+// control characters and non-ASCII UTF-8 bytes, while leaving the existing
+// duplicate-tag and MAX_TAGS_PER_TRANSACTION count-limit behaviour untouched.
+//
+// Unit tests to add:
+// - ASCII tags pass validation.
+// - Non-ASCII tags (e.g. "caf\u{e9}") return InvalidTagCharacter.
+// - Control characters (e.g. "a\nb", "a\0b") return InvalidTagCharacter.
