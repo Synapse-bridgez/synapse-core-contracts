@@ -40,6 +40,12 @@ pub fn render_scval(val: &ScVal) -> String {
 }
 
 pub fn render_scval_safe(val: &str) -> String {
+    // Issue #537: Short-circuit empty input so no rendered string is allocated
+    // for no-op comparisons. Observable result is unchanged (empty string).
+    if val.is_empty() {
+        return String::new();
+    }
+
     // FIX: Return fallback for unknown variants instead of panicking
     match val {
         "Bool" => "ScVal::Bool(...)".to_string(),

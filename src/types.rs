@@ -34,6 +34,12 @@ pub enum DataKey {
     /// Whether the contract has been initialised.
     Initialised,
     /// The treasury balance available for withdrawal.
+    ///
+    /// Stored as a raw `i128` in stroops (1 whole token = 10^7 stroops), the
+    /// same unit assumed by `validate_amount_ceiling` in `src/validation.rs`
+    /// and documented in `COST_MODEL.md`. The intended range is
+    /// `0..=i128::MAX`; non-negativity is not currently enforced by the
+    /// storage setters, so callers must not assume it is checked.
     TreasuryBalance,
     /// A transaction record, keyed by id.
     Transaction(u64),

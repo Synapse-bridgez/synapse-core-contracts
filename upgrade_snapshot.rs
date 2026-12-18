@@ -21,6 +21,11 @@ pub fn compare_schema_versions(old_version: u32, new_version: u32) -> Result<Sch
         return Err(symbol_short!("downgrade"));
     }
 
+    // Short-circuit: no version change means no schema diff to render
+    if old_version == new_version {
+        return Ok(SchemaDiff { changes: vec![] });
+    }
+
     // Additional compatibility checks would go here
     if old_version == 1 && new_version == 1 {
         // No changes
@@ -86,5 +91,12 @@ mod tests {
         let result = capture(&env, 2, 1);
         assert!(result.is_err());
         // If capture() didn't check the guard first, the snapshot would be created
+    }
+
+    #[test]
+    fn test_empty_diff_short_circuits() {
+        // Same version should produce an empty diff without rendering
+        let diff = compare_schema_versions(1, 1).unwrap();
+        assert!(diff.changes.is_empty());
     }
 }

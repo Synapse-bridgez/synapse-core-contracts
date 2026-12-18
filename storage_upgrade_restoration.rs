@@ -41,6 +41,14 @@ pub fn relay_signer_set(env: &Env) -> Vec<Address> {
         .unwrap_or_else(|| vec![env])
 }
 
+/// Borrowed accessor for the stored relay signer set.
+/// Returns `None` when no signer set has been persisted yet.
+pub fn relay_signer_set_ref(env: &Env) -> Option<RelaySignerSet> {
+    env.storage()
+        .persistent()
+        .get::<_, RelaySignerSet>(&symbol_short!("signers"))
+}
+
 pub fn set_relay_threshold(env: &Env, threshold: u32) -> Result<(), Symbol> {
     let mut set: RelaySignerSet = env.storage()
         .persistent()
@@ -57,12 +65,12 @@ pub fn set_relay_threshold(env: &Env, threshold: u32) -> Result<(), Symbol> {
 }
 
 pub fn quorum_met(env: &Env, approvals: u32) -> bool {
-    let set: RelaySignerSet = env.storage()
-        .persistent()
-        .get(&symbol_short!("signers"))
-        .unwrap_or(RelaySignerSet { signers: vec![env], threshold: 1 });
+    let threshold = match relay_signer_set_ref(env) {
+        Some(set) => set.threshold,
+        None => 1,
+    };
 
-    approvals >= set.threshold
+    approvals >= threshold
 }
 
 // ============================================================================
