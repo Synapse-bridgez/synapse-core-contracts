@@ -76,13 +76,13 @@ STATUS=$?
 set -e
 printf '%s\n' "$OUTPUT"
 
-# Surface malformed baseline lines reported by parse_baseline (#418). The
-# parser emits `PARSE ERROR` findings for lines it cannot interpret; a baseline
-# that was never fully parsed must never let the gate pass silently.
-if printf '%s\n' "$OUTPUT" | grep -q 'PARSE ERROR'; then
+# Surface malformed baseline lines reported by parse_baseline (#517). The
+# parser returns an error naming the offending line; a baseline that was never
+# fully parsed must never let the gate pass silently.
+if printf '%s\n' "$OUTPUT" | grep -qE 'PARSE ERROR|parse_baseline'; then
   echo "" >&2
   echo "ERROR: resource baseline $BASELINE contains malformed lines:" >&2
-  printf '%s\n' "$OUTPUT" | grep 'PARSE ERROR' >&2
+  printf '%s\n' "$OUTPUT" | grep -E 'PARSE ERROR|parse_baseline' >&2
   exit 1
 fi
 

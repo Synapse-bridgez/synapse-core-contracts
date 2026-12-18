@@ -21,9 +21,10 @@ pub fn add_relay_signer(env: &Env, signer: &Address) -> Result<(), Symbol> {
         .get(&symbol_short!("signers"))
         .unwrap_or(RelaySignerSet { signers: vec![env], threshold: 1 });
 
-    // Avoid duplicates
+    // Reject duplicate signers so the set stays unique and quorum cannot be
+    // inflated by counting the same address twice (ADR 0004).
     for s in set.signers.iter() {
-        if s == signer {
+        if &s == signer {
             return Err(symbol_short!("dup"));
         }
     }

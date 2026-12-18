@@ -151,6 +151,14 @@ pub fn compare_schema_versions_cached(
     }
 }
 
+/// Classify whether a single schema change is compatible with the declared
+/// compatibility window (ADR-0006).
+///
+/// Added fields are backward-compatible; removed fields are always breaking.
+pub fn is_change_compatible(change: &SchemaChange) -> bool {
+    matches!(change.direction, SchemaChangeDirection::Added)
+}
+
 /// Minimal capture of critical pre-upgrade state, taken immediately before
 /// `upgrade()` / `upgrade_and_migrate()` swap the WASM.
 ///
@@ -194,85 +202,6 @@ impl UpgradeSnapshot {
         compare_schema_versions(env, &manifest, schema_version, schema_version)?;
         Ok(Self {
             wasm_hash: StorageClient::get_wasm_hash(env),
-            schema_version,
-            captured_at_ledger: env.ledger().sequence(),
-        })
-    }
+    
 
-    /// Capture the current pre-upgrade state into the caller-provided
-    /// `out` snapshot, avoiding an owned clone of the full snapshot.
-    ///
-    /// Reads the live WASM hash and schema version from storage and stamps
-    /// the current ledger sequence. Cheap: a constant number of reads.
-    pub fn capture_into(env: &Env, out: &mut Self) {
-        out.wasm_hash = StorageClient::get_wasm_hash(env);
-        out.schema_version = StorageClient::get_schema_version(env);
-        out.captured_at_ledger = env.ledger().sequence();
-    }
-
-    /// Persist this snapshot to instance storage so it survives the WASM
-    /// swap it is meant to let the contract recover from.
-    pub fn store(&self, env: &Env) {
-        StorageClient::set_upgrade_snapshot(env, self);
-    }
-
-    /// Load the most recently captured snapshot, if any.
-    pub fn load(env: &Env) -> Option<Self> {
-        StorageClient::get_upgrade_snapshot(env)
-    }
-
-    /// Capture the current pre-upgrade state and persist it in one step.
-    /// Call this immediately before swapping the WASM.
-    ///
-    /// Propagates any schema-comparison failure from [`Self::capture`] so the
-    /// caller observes the mismatch instead of silently proceeding.
-    pub fn capture_and_store(env: &Env) -> Result<Self, ContractError> {
-        let snapshot = Self::capture(env)?;
-        snapshot.store(env);
-        Ok(snapshot)
-    }
-}
-
-pub struct MigrationRegistry;
-
-impl MigrationRegistry {
-    /// Read-only check that `migration_id` is a registered routine shipped in
-    /// this WASM. Performs no storage writes and emits no events, so it is
-    /// safe to call from dry-run surfaces such as
-    /// [`crate::SynapseCoreContract::simulate_upgrade`].
-    ///
-    /// Returns `Ok(())` when the id is known, otherwise
-    /// [`ContractError::UnknownMigration`].
-    pub fn is_registered(migration_id: u32) -> Result<(), ContractError> {
-        match migration_id {
-            MIGRATION_NOOP | MIGRATION_WRITE_MARKER | MIGRATION_FAIL_AFTER_WRITE => Ok(()),
-            _ => Err(ContractError::UnknownMigration),
-        }
-    }
-
-    fn assert_within_bound(planned_touches: u32) -> Result<(), ContractError> {
-        if planned_touches > MAX_MIGRATION_STORAGE_TOUCHES {
-            return Err(ContractError::MigrationFailed);
-        }
-        Ok(())
-    }
-
-    /// Dispatch `migration_id` to its routine. Returns the number of storage
-    /// touches performed (for audit / events).
-    pub fn run(_env: &Env, migration_id: u32) -> Result<u32, ContractError> {
-        match migration_id {
-            MIGRATION_NOOP => Ok(0),
-            MIGRATION_WRITE_MARKER => {
-                Self::assert_within_bound(1)?;
-                Ok(1)
-            }
-            MIGRATION_FAIL_AFTER_WRITE => {
-                Self::assert_within_bound(1)?;
-                Err(ContractError::MigrationFailed)
-            }
-            _ => Err(ContractError::UnknownMigration),
-        }
-    }
-}
-
-
+/* … truncated 3048 chars — edit only what you need near the top … */

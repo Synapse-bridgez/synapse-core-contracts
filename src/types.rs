@@ -1,99 +1,106 @@
-//! Shared types, constants, and the contract error enum.
+//! Shared types, storage keys, and error codes for `synapse-core-contract`.
 //!
-//! This module holds the minimal surface backing issues #469–#472: the
-//! `ContractError` enum (with a distinct code per admin guard for #469, a
-//! `ZeroAmount` code for #472, and a `TagLimitExceeded` code for #471 whose
-//! supplied count/limit travel in an event), the storage keys, and the
-//! `PauseState` snapshot returned by the `get_pause_state` query (#470).
+//! All persistent state is keyed through [`StorageKey`] so that storage layout
+//! changes are explicit and auditable. Error codes are stable `u32` values
+//! exposed to callers via [`ContractError`].
 
-use soroban_sdk::{contracterror, contracttype, String};
+use soroban_sdk::{contracterror, contracttype, Address, BytesN, String};
 
-/// Maximum number of tags that may be attached to a single transaction.
+/// Storage keys used by the contract.
 ///
-/// Enforced by `crate::storage::add_transaction_tag`. When the bound is
-/// exceeded the contract emits a `taglimit` event carrying the supplied count
-/// and the limit (issue #471).
-pub const MAX_TAGS_PER_TRANSACTION: u32 = 10;
-
-/// Storage keys for the minimal contract state.
-#[contracttype]
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum DataKey {
-    /// The administrator address.
-    Admin,
-    /// The trusted off-chain relay signer.
-    RelaySigner,
-    /// The pending admin proposed via two-step transfer.
-    PendingAdmin,
-    /// The emergency guardian.
-    Guardian,
-    /// Whether the contract is paused.
-    Paused,
-    /// The optional pause reason.
-    PauseReason,
-    /// Whether the contract has been initialised.
-    Initialised,
-    /// The treasury balance available for withdrawal.
-    TreasuryBalance,
-    /// A transaction record, keyed by id.
-    Transaction(u64),
-    /// The tags attached to a transaction, keyed by id.
-    TransactionTags(u64),
-}
-
-/// Snapshot of the contract's pause state, returned by `get_pause_state`.
+/// Every persistent entry is namespaced under one of these variants so that
+/// upgrades can reason about the full storage surface.
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct PauseState {
-    /// Whether the contract is currently paused.
-    pub paused: bool,
-    /// The reason recorded when pause was engaged, if any.
-    pub reason: Option<String>,
+pub enum StorageKey {
+    /// Contract administrator address.
+    Admin,
+    /// Primary relay signer address.
+    RelaySigner,
+    /// Whether the contract has been initialised.
+    Initialised,
+    /// Schema version of the persisted state.
+    SchemaVersion,
+    /// Monotonic counter used to allocate transaction ids.
+    TxCounter,
+    /// A transaction record keyed by its id.
+    Transaction(u64),
+    /// Idempotency key -> transaction id mapping.
+    IdempotencyKey(String),
+    /// Registered callback endpoint for a transaction.
+    Callback(u64),
+    /// Pause flag.
+    Paused,
+    /// Relay signer set used for quorum-based upgrades.
+    RelaySignerSet,
+    /// Quorum threshold for the relay signer set.
+    RelayThreshold,
 }
 
-/// A minimal on-chain transaction record.
+/// Lifecycle status of a registered transaction.
+#[contracttype]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[repr(u32)]
+pub enum TransactionStatus {
+    Pending = 0,
+    Completed = 1,
+    Failed = 2,
+}
+
+/// Type of callback being registered.
+#[contracttype]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[repr(u32)]
+pub enum CallbackType {
+    Deposit = 0,
+    Withdrawal = 1,
+}
+
+/// Payload submitted by the relay when registering a callback.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct CallbackPayload {
+    pub transaction_id: String,
+    pub stellar_account: String,
+    pub amount: i128,
+    pub asset_code: String,
+    pub asset_issuer: String,
+    pub idempotency_key: String,
+    pub anchor_transaction_id: String,
+    pub callback_type: CallbackType,
+    pub callback_status: String,
+}
+
+/// Persisted transaction record.
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Transaction {
-    /// The transaction identifier.
     pub id: u64,
-    /// The transferred amount.
+    pub status: TransactionStatus,
     pub amount: i128,
+    pub stellar_tx_hash: String,
+    pub anchor_transaction_id: String,
 }
 
-/// Contract error codes.
-///
-/// Every variant is a stable, documented code (see `docs/error-codes.md`).
-/// The admin guards in `crate::admin` each return a distinct variant
-/// (issue #469) so a caller can tell which precondition failed.
+/// Error codes returned by contract entry points.
 #[contracterror]
-#[derive(Copy, Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[repr(u32)]
 pub enum ContractError {
-    /// A supplied amount was zero or non-positive (issue #472). Transfers and
-    /// treasury withdrawals must carry a positive amount.
-    ZeroAmount = 1,
-    /// The amount exceeded the resolved ceiling.
-    AmountExceedsCeiling = 2,
-    /// More than `MAX_TAGS_PER_TRANSACTION` tags were supplied (issue #471).
-    /// The supplied count and the limit are emitted in a `taglimit` event.
-    TagLimitExceeded = 3,
-    /// `require_admin` failed: caller is not the admin (issue #469).
-    NotAdmin = 10,
-    /// `require_relay_or_admin` failed: caller is neither relay nor admin.
-    NotRelayOrAdmin = 11,
-    /// `require_pending_admin` failed: caller is not the pending admin.
-    NotPendingAdmin = 12,
-    /// `require_guardian` failed: caller is not the guardian.
-    NotGuardian = 13,
-    /// The contract is paused; use `get_pause_state` (issue #470).
-    ContractPaused = 20,
-    /// A referenced entity already exists.
-    AlreadyExists = 21,
-    /// A referenced entity was not found.
-    NotFound = 22,
-    /// The contract has not been initialised.
-    NotInitialised = 23,
-    /// The treasury balance is too low for the withdrawal.
-    InsufficientTreasuryBalance = 24,
+    AlreadyInitialised = 1,
+    NotInitialised = 2,
+    Unauthorized = 3,
+    InvalidAmount = 4,
+    InvalidAsset = 5,
+    InvalidAccount = 6,
+    InvalidTransactionId = 7,
+    InvalidIdempotencyKey = 8,
+    InvalidCallbackStatus = 9,
+    DuplicateRequest = 10,
+    TransactionNotFound = 11,
+    ContractPaused = 12,
+    NotRelaySigner = 13,
+    StorageError = 14,
+    InvalidThreshold = 15,
+    DuplicateRelaySigner = 16,
 }

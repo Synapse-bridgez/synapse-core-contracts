@@ -10,7 +10,7 @@ use soroban_sdk::testutils::Address as _;
 use soroban_sdk::{Address, Env};
 
 use crate::types::ContractError;
-use crate::validation::{validate_amount_ceiling, validate_nonzero_amount};
+use crate::validation::{validate_amount_ceiling, validate_nonzero_amount, MAX_AMOUNT};
 use crate::{SynapseCoreContract, SynapseCoreContractClient};
 
 fn setup() -> (Env, SynapseCoreContractClient<'static>, Address, Address) {
@@ -39,6 +39,19 @@ fn amount_at_ceiling_is_ok() {
 fn amount_above_ceiling_is_err() {
     assert_eq!(
         validate_amount_ceiling(101, 100),
+        Err(ContractError::AmountExceedsCeiling)
+    );
+}
+
+#[test]
+fn amount_equal_to_max_amount_is_ok() {
+    assert_eq!(validate_amount_ceiling(MAX_AMOUNT, MAX_AMOUNT), Ok(()));
+}
+
+#[test]
+fn amount_one_above_max_amount_is_err() {
+    assert_eq!(
+        validate_amount_ceiling(MAX_AMOUNT + 1, MAX_AMOUNT),
         Err(ContractError::AmountExceedsCeiling)
     );
 }
