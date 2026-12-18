@@ -158,3 +158,21 @@ fn test_all_four_guard_failures_produce_distinct_error_codes() {
     assert_eq!(e3, ContractError::NotPendingAdmin);
     assert_eq!(e4, ContractError::NotGuardian);
 }
+
+// ─── accept_admin_transfer consumes pending admin ─────────────────────────────
+
+#[test]
+fn test_accept_admin_transfer_cannot_be_reaccepted() {
+    let env = Env::default();
+    env.mock_all_auths();
+
+    let admin = Address::generate(&env);
+    let pending = Address::generate(&env);
+
+    admin::propose_admin(&env, &admin, &pending).unwrap();
+    admin::accept_admin_transfer(&env, &pending).unwrap();
+
+    // The pending slot must be cleared, so a second acceptance fails.
+    let second = admin::accept_admin_transfer(&env, &pending);
+    assert_eq!(second, Err(ContractError::NotPendingAdmin));
+}

@@ -16,6 +16,7 @@ pub struct StoredTransaction {
     pub status: u32,  // 0=registered, 1=executed, 2=failed, 3=cancelled
     pub timestamp: u64,
     pub payload_hash: [u8; 32],
+    pub expiry: u64,
 }
 
 pub fn store_transaction(env: &Env, tx_id: &Symbol, tx: &StoredTransaction) {
@@ -29,7 +30,10 @@ pub fn get_transaction(env: &Env, tx_id: &Symbol) -> Option<StoredTransaction> {
 }
 
 pub fn has_transaction(env: &Env, tx_id: &Symbol) -> bool {
-    get_transaction(env, tx_id).is_some()
+    match get_transaction(env, tx_id) {
+        Some(tx) => env.ledger().sequence() as u64 <= tx.expiry,
+        None => false,
+    }
 }
 
 // ============================================================================

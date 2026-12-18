@@ -96,4 +96,10 @@ pub enum ContractError {
     NotInitialised = 23,
     /// The treasury balance is too low for the withdrawal.
     InsufficientTreasuryBalance = 24,
+    /// `quorum_met` failed: no relay signers are registered (issue #563).
+    NoRelaySigners = 25,
+    /// `quorum_met` failed: the relay threshold has not been set (issue #563).
+    RelayThresholdNotSet = 26,
+    /// `quorum_met` failed: fewer valid signers than the threshold (issue #563).
+    InsufficientRelaySigners = 27,
 }

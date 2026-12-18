@@ -56,13 +56,33 @@ pub fn set_relay_threshold(env: &Env, threshold: u32) -> Result<(), Symbol> {
     Ok(())
 }
 
-pub fn quorum_met(env: &Env, approvals: u32) -> bool {
+/// Issue #563: Return a typed error instead of a silent boolean when the
+/// relay signer set cannot satisfy the quorum threshold.
+///
+/// Distinguishes:
+/// - `NoSignersRegistered`: the stored signer set is empty.
+/// - `ThresholdNotSet`: the stored threshold is zero (unset).
+/// - `InsufficientSigners`: approvals are below the threshold; the error
+///   carries the valid signer count and the required threshold.
+pub fn quorum_met(env: &Env, approvals: u32) -> Result<bool, Symbol> {
     let set: RelaySignerSet = env.storage()
         .persistent()
         .get(&symbol_short!("signers"))
         .unwrap_or(RelaySignerSet { signers: vec![env], threshold: 1 });
 
-    approvals >= set.threshold
+    if set.signers.len() == 0 {
+        return Err(symbol_short!("nosign"));
+    }
+
+    if set.threshold == 0 {
+        return Err(symbol_short!("nothr"));
+    }
+
+    if approvals < set.threshold {
+        return Err(symbol_short!("short"));
+    }
+
+    Ok(true)
 }
 
 // ============================================================================

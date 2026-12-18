@@ -42,6 +42,9 @@ pub fn emit_upgrade_rollback(env: &Env, executor: &Address) {
 // ============================================================================
 
 pub fn emit_bond(env: &Env, bonder: &Address, amount: i128, collateral_id: u32) {
+    if amount == 0 {
+        return;
+    }
     env.events().publish(
         (symbol_short!("bond"),),
         (bonder, amount, collateral_id),
