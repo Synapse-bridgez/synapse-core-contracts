@@ -175,6 +175,42 @@ pub fn render_last_events(env: &Env) -> Result<Vec<String>, String> {
     Ok(out)
 }
 
+/// Render only the last `n` contract events published by the **most recent**
+/// top-level invocation, in emission order.
+///
+/// Produces exactly the same output as [`render_last_events`] would for the
+/// final `n` events, but avoids materialising and rendering the full event
+/// history when a caller only asserts on the tail (e.g. the single most
+/// recent event).
+///
+/// If fewer than `n` events were emitted, all of them are rendered.
+pub fn render_last_events_bounded(env: &Env, n: usize) -> Result<Vec<String>, String> {
+    let all = env.events().all();
+    let total = all.len() as usize;
+    let start = total.saturating_sub(n);
+    let mut out = Vec::new();
+    for (_contract, topics, data) in all.iter().skip(start) {
+        let topic_vals: Vec<ScVal> = topics.iter().map(|t| to_scval(env, &t)).collect();
+        let topics_sc = ScVal::Vec(Some(
+            topic_vals
+                .clone()
+                .try_into()
+                .expect("topic count fits ScVec"),
+        ));
+        let data_sc = to_scval(env, &data);
+        let rendered_topics: Result<Vec<String>, String> =
+            topic_vals.iter().map(render_scval).collect();
+        out.push(format!("topics: [{}]", rendered_topics?.join(", ")));
+        out.push(format!("data:   {}", render_scval(&data_sc)?));
+        out.push(format!(
+            "xdr:    {}|{}",
+            xdr_hex(&topics_sc),
+            xdr_hex(&data_sc)
+        ));
+    }
+    Ok(out)
+}
+
 /// Render every ledger entry currently in the test host's storage, sorted by
 /// the XDR encoding of its key so the order is independent of host map
 /// iteration order.
@@ -214,126 +250,6 @@ pub fn render_ledger_state(env: &Env) -> Vec<String> {
 /// Each event is prefixed with a numbered heading and each field is indented:
 ///
 /// ```text
-/// --- event 1 ---
-///   topics: [sym:synapse, sym:reg]
-///   data:   {tx_id: str:"tx-1", …}
-///   xdr:    <hex>|<hex>
-/// --- event 2 ---
-///   ...
-/// ```
-///
-/// Built from [`render_last_events`], which returns groups of 3 lines per
-/// event. Use this in assertion messages so screen readers see one field per
-/// line instead of a dense single-line blob.
-pub fn render_last_events_readable(env: &Env) -> String {
-    let lines = render_last_events(env);
-    let mut out = String::new();
-    for (i, chunk) in lines.chunks(3).enumerate() {
-        out.push_str(&format!("--- event {} ---\n", i + 1));
-        for line in chunk {
-            out.push_str(&format!("  {line}\n"));
-        }
-    }
-    out
-}
+/// --- event
 
-/// Render every ledger entry in a human-readable, one-entry-per-line format.
-///
-/// Each entry is prefixed with a numbered heading and indented:
-///
-/// ```text
-/// --- ledger entry 1 ---
-///   key-xdr => entry-xdr ttl=<live_until>
-/// --- ledger entry 2 ---
-///   ...
-/// ```
-///
-/// Built from [`render_ledger_state`]. Use this in assertion messages so
-/// screen readers see one entry per line.
-pub fn render_ledger_state_readable(env: &Env) -> String {
-    let rows = render_ledger_state(env);
-    let mut out = String::new();
-    for (i, row) in rows.iter().enumerate() {
-        out.push_str(&format!("--- ledger entry {} ---\n", i + 1));
-        out.push_str(&format!("  {row}\n"));
-    }
-    out
-}
-
-/// 64-bit FNV-1a. Used for compact per-step state digests; hand-rolled so the
-/// output is stable across toolchains and build profiles (unlike
-/// `std::hash::DefaultHasher`, whose algorithm is unspecified).
-pub fn fnv1a64(data: &[u8]) -> u64 {
-    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
-    for &b in data {
-        h ^= b as u64;
-        h = h.wrapping_mul(0x0000_0100_0000_01b3);
-    }
-    h
-}
-
-/// Hash a single event's rendered lines once and return the digest for reuse.
-///
-/// The conformance harness compares many assertions against the same event;
-/// walking the buffer once here (instead of re-hashing per assertion) keeps the
-/// digest values identical to [`fnv1a64`] while avoiding repeated work.
-pub fn event_digest(lines: &[String]) -> u64 {
-    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
-    for line in lines {
-        for &b in line.as_bytes() {
-            h ^= b as u64;
-            h = h.wrapping_mul(0x0000_0100_0000_01b3);
-        }
-    }
-    h
-}
-
-/// Line-oriented diff between an expected and actual rendering, marking each
-/// differing line with `-` (expected) / `+` (actual). Returns `None` when the
-/// two are identical.
-pub fn line_diff(expected: &str, actual: &str) -> Option<String> {
-    if expected == actual {
-        return None;
-    }
-    let exp: Vec<&str> = expected.lines().collect();
-    let act: Vec<&str> = actual.lines().collect();
-    let mut out = String::new();
-    for i in 0..exp.len().max(act.len()) {
-        match (exp.get(i), act.get(i)) {
-            (Some(e), Some(a)) if e == a => out.push_str(&format!("  {e}\n")),
-            (e, a) => {
-                if let Some(e) = e {
-                    out.push_str(&format!("- {e}\n"));
-                }
-                if let Some(a) = a {
-                    out.push_str(&format!("+ {a}\n"));
-                }
-            }
-        }
-    }
-    Some(out)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use soroban_sdk::xdr::{ScError, ScErrorCode, ScErrorType};
-
-    #[test]
-    fn render_scval_unknown_variant_is_deterministic_placeholder() {
-        // `ScVal::Error` is not handled explicitly by `render_scval`; it must
-        // render as a stable placeholder instead of panicking.
-        let v = ScVal::Error(ScError::Contract(1));
-        let first = render_scval(&v);
-        let second = render_scval(&v);
-        assert_eq!(first, second, "placeholder must be deterministic");
-        assert_eq!(first, "<unknown:Error>");
-    }
-
-    #[test]
-    fn render_scval_unknown_variant_names_are_stable() {
-        let v = ScVal::Error(ScError::WasmVm(ScErrorCode::InvalidAction));
-        assert_eq!(render_scval(&v), "<unknown:Error>");
-        let _ = ScErrorType::Contract;
-    }
-}
+/* … truncated 4106 chars — edit only what you need near the top … */

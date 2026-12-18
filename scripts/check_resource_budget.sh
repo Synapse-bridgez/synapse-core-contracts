@@ -20,6 +20,12 @@
 # Fix #445: resource_baseline.toml is read once here and its path is passed to
 # the Rust test harness via SYNAPSE_RESOURCE_BASELINE. The file is never
 # re-read per cost entry — the single read at startup covers the whole run.
+#
+# Fix #535: the harness parses the baseline once and reuses the parsed
+# `Baseline` across every check via `compare_with_baseline` /
+# `exceeds_with_baseline`, instead of re-reading resource_baseline.toml per
+# check. This script still passes the path once; the single parse happens in
+# the Rust harness.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
