@@ -54,6 +54,15 @@ fn tag_over_limit_is_rejected_and_emits_event() {
 }
 
 #[test]
+fn empty_tag_is_rejected() {
+    let (env, client, _admin, relay) = setup();
+    client.register_callback(&relay, &1u64, &100i128);
+    let empty = String::from_str(&env, "");
+    let result = client.try_add_transaction_tag(&relay, &1u64, &empty);
+    assert_eq!(result, Err(Ok(ContractError::InvalidTag)));
+}
+
+#[test]
 fn tag_on_unknown_transaction_is_not_found() {
     let (env, client, _admin, relay) = setup();
     let tag = String::from_str(&env, "tag");

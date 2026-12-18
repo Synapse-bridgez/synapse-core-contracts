@@ -4,9 +4,11 @@
 // Issue #377: Treasury balance read failure handling
 // ============================================================================
 
+#[derive(Debug, PartialEq, Eq)]
 pub enum TreasuryError {
     NotConfigured,
     InsufficientBalance,
+    StorageReadFailed,
 }
 
 pub fn get_treasury_balance(env: &soroban_sdk::Env) -> Result<i128, TreasuryError> {
@@ -17,9 +19,24 @@ pub fn get_treasury_balance(env: &soroban_sdk::Env) -> Result<i128, TreasuryErro
         .ok_or(TreasuryError::NotConfigured)
 }
 
+/// Checked balance read that surfaces the specific failure cause instead of
+/// collapsing it into a generic error (Issue #557).
+pub fn get_treasury_balance_checked(env: &soroban_sdk::Env) -> Result<i128, TreasuryError> {
+    let key = symbol_short!("treas_bal");
+    let storage = env.storage().persistent();
+
+    if !storage.has(&key) {
+        return Err(TreasuryError::NotConfigured);
+    }
+
+    storage
+        .get::<_, i128>(&key)
+        .ok_or(TreasuryError::StorageReadFailed)
+}
+
 pub fn withdraw_from_treasury(env: &soroban_sdk::Env, amount: i128) -> Result<(), TreasuryError> {
-    // FIX: Check config exists first
-    let _balance = get_treasury_balance(env)?;  // Returns NotConfigured if missing
+    // FIX: Propagate the specific balance read error (Issue #557)
+    let _balance = get_treasury_balance_checked(env)?;
 
     if _balance < amount {
         return Err(TreasuryError::InsufficientBalance);

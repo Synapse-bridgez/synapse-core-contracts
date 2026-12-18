@@ -66,6 +66,13 @@ fn register_callback_rejects_zero_amount() {
 }
 
 #[test]
+fn register_callback_rejects_negative_amount() {
+    let (_env, client, _admin, relay) = setup();
+    let result = client.try_register_callback(&relay, &1u64, &-5i128);
+    assert_eq!(result, Err(Ok(ContractError::ZeroAmount)));
+}
+
+#[test]
 fn register_callback_accepts_positive_amount() {
     let (_env, client, _admin, relay) = setup();
     assert_eq!(
@@ -78,5 +85,12 @@ fn register_callback_accepts_positive_amount() {
 fn withdraw_treasury_rejects_zero_amount() {
     let (_env, client, admin, _relay) = setup();
     let result = client.try_withdraw_treasury(&admin, &0i128);
+    assert_eq!(result, Err(Ok(ContractError::ZeroAmount)));
+}
+
+#[test]
+fn withdraw_treasury_rejects_negative_amount() {
+    let (_env, client, admin, _relay) = setup();
+    let result = client.try_withdraw_treasury(&admin, &-5i128);
     assert_eq!(result, Err(Ok(ContractError::ZeroAmount)));
 }
