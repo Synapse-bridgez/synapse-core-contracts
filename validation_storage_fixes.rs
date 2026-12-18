@@ -27,6 +27,11 @@ pub fn revoke_guardian(env: &Env, caller: &Address) -> Result<(), Symbol> {
         return Err(symbol_short!("unauth"));
     }
 
+    // FIX (#526): Target must actually be in the guardian set
+    if caller != &guardian {
+        return Err(symbol_short!("notagrd"));  // ERROR: Target is not a guardian
+    }
+
     // Remove guardian
     env.storage().persistent().remove(&symbol_short!("guardian"));
 
@@ -171,6 +176,18 @@ mod tests {
 
         let result = revoke_guardian(&env, &caller);
         assert_eq!(result, Err(symbol_short!("noguard")));
+    }
+
+    #[test]
+    fn test_revoke_non_guardian_target_fails() {
+        let env = TestEnv::default();
+        let guardian = Address::random(&env);
+        let other = Address::random(&env);
+
+        env.storage().persistent().set(&symbol_short!("guardian"), &guardian);
+
+        let result = revoke_guardian(&env, &other);
+        assert_eq!(result, Err(symbol_short!("notagrd")));
     }
 
     #[test]

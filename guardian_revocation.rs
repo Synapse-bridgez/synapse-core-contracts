@@ -21,6 +21,16 @@ pub fn revoke_guardian(env: &Env, caller: &Address) -> Result<(), Symbol> {
         return Err(symbol_short!("unauth"));
     }
 
+    // FIX: Return a distinct error when the target is not in the guardian set
+    if env
+        .storage()
+        .persistent()
+        .get::<_, Address>(&symbol_short!("guardian"))
+        .is_none()
+    {
+        return Err(symbol_short!("notagrd"));
+    }
+
     // Remove guardian
     env.storage().persistent().remove(&symbol_short!("guardian"));
 

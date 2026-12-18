@@ -52,8 +52,12 @@ if [[ ! -f "$WASM" ]]; then
   exit 1
 fi
 
+# A missing budget file must fail the gate: a broken checkout or misconfigured
+# path must not silently skip the size check. Name the missing path.
 if [[ ! -f "$BASELINE_FILE" ]]; then
-  echo "error: baseline file not found: $BASELINE_FILE" >&2
+  echo "ERROR: size gate: budget file not found at:" >&2
+  echo "  $BASELINE_FILE" >&2
+  echo "The size gate cannot pass without wasm_size.toml." >&2
   exit 1
 fi
 

@@ -4,9 +4,10 @@
 // Issue #377: Treasury balance read failure handling
 // ============================================================================
 
+#[derive(Debug, PartialEq, Eq)]
 pub enum TreasuryError {
     NotConfigured,
-    InsufficientBalance,
+    InsufficientBalance(i128),
 }
 
 pub fn get_treasury_balance(env: &soroban_sdk::Env) -> Result<i128, TreasuryError> {
@@ -22,7 +23,7 @@ pub fn withdraw_from_treasury(env: &soroban_sdk::Env, amount: i128) -> Result<()
     let _balance = get_treasury_balance(env)?;  // Returns NotConfigured if missing
 
     if _balance < amount {
-        return Err(TreasuryError::InsufficientBalance);
+        return Err(TreasuryError::InsufficientBalance(amount));
     }
 
     Ok(())

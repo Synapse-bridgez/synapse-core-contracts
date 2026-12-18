@@ -86,6 +86,16 @@ if printf '%s\n' "$OUTPUT" | grep -q 'PARSE ERROR'; then
   exit 1
 fi
 
+# Fix #527: a parse failure in bench_resources.rs must not be hidden behind a
+# zero exit. If the harness exited non-zero, propagate its error output and
+# fail the gate (unless the caller explicitly expects a failing gate).
+if [[ "$STATUS" -ne 0 && "$EXPECT_FAIL" -ne 1 ]]; then
+  echo "" >&2
+  echo "ERROR: resource baseline parse/gate step failed (exit $STATUS):" >&2
+  printf '%s\n' "$OUTPUT" >&2
+  exit "$STATUS"
+fi
+
 if [[ "$EXPECT_FAIL" -eq 1 ]]; then
   if [[ "$STATUS" -ne 0 ]]; then
     echo "OK: resource gate failed as expected (regression fixture)."
