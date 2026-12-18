@@ -232,7 +232,6 @@ ADR that supersedes the old one and link them.
 
 ## Issue tracker
 
-- Bug reports and feature requests go in GitHub Issues.
-- Assign yourself to an issue before starting work to avoid parallel efforts.
-- Reference the issue in your PR description with `Closes #<n>`.
-- If a PR only partially addresses an issue, use `Addresses #<n>` instead.
+- Bug reports and feature requests go i
+
+/* … truncated 235 chars — edit only what you need near the top … */

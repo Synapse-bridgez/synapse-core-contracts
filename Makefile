@@ -4,7 +4,7 @@
 # A passing `make check` guarantees the same commit will pass CI.
 # Each stage is run in order; on failure the stage name is printed before
 # exiting non-zero so contributors know exactly what broke.
-check:
+check: hooks
 	@$(MAKE) --no-print-directory _check-stage STAGE=fmt CMD='cargo fmt --all -- --check'
 	@$(MAKE) --no-print-directory _check-stage STAGE=clippy CMD='cargo clippy --all-targets -- -D warnings'
 	@$(MAKE) --no-print-directory _check-stage STAGE=test CMD='cargo test --verbose'

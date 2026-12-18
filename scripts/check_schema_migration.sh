@@ -54,6 +54,8 @@ if ! grep -qx "${REPORTED_VERSION}" <<<"${DECLARED_VERSIONS}"; then
     echo "error: schema_version ${REPORTED_VERSION} reported by ${WASM}" >&2
     echo "       has no matching [[migrations]] entry in ${MANIFEST}" >&2
     echo "       declared versions: $(echo "${DECLARED_VERSIONS}" | tr '\n' ' ')" >&2
+    echo "       mismatch fixture: fixtures/ci/migrations.mismatch.toml" >&2
+    echo "       reproduce locally: scripts/check_schema_migration.sh fixtures/ci/migrations.mismatch.toml" >&2
     exit 1
 fi
 
