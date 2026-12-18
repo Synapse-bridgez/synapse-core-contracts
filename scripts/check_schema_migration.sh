@@ -40,10 +40,13 @@ if [[ -z "${REPORTED_VERSION}" ]]; then
 fi
 
 # Extract every schema_version = N declared in the manifest.
-DECLARED_VERSIONS="$(grep -E '^[[:space:]]*schema_version[[:space:]]*=' "${MANIFEST}" \
+if ! DECLARED_VERSIONS="$(grep -E '^[[:space:]]*schema_version[[:space:]]*=' "${MANIFEST}" \
     | sed -E 's/^[[:space:]]*schema_version[[:space:]]*=[[:space:]]*//' \
     | tr -d '"' \
-    | tr -d '[:space:]')"
+    | tr -d '[:space:]')"; then
+    echo "error: failed to parse schema migration manifest: ${MANIFEST}" >&2
+    exit 1
+fi
 
 if [[ -z "${DECLARED_VERSIONS}" ]]; then
     echo "error: no [[migrations]] schema_version entries found in ${MANIFEST}" >&2

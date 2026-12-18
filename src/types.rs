@@ -96,4 +96,10 @@ pub enum ContractError {
     NotInitialised = 23,
     /// The treasury balance is too low for the withdrawal.
     InsufficientTreasuryBalance = 24,
+    /// The treasury balance key is absent; the treasury has not been
+    /// initialised (issue #564). Returned by `get_treasury_balance_checked`.
+    TreasuryNotInitialized = 25,
+    /// A tag failed validation (issue #566). The payload carries the
+    /// offending tag string so callers can identify which entry was rejected.
+    InvalidTag(String) = 26,
 }

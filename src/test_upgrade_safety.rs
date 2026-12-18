@@ -229,5 +229,26 @@ fn test_upgrade_rollback_history_round_trip() {
 
     // Rollback guard path is clear; attempting the swap
 
+// ─── #565 capture propagates schema diff errors ───────────────────────────────
 
-/* … truncated 3 chars — edit only what you need near the top … */
+#[test]
+fn test_capture_propagates_schema_comparison_error() {
+    let (env, client, contract_id) = setup();
+    // A schema version far outside the supported compatibility range makes
+    // compare_schema_versions fail; capture must surface that error instead of
+    // silently producing an empty diff.
+    let incompatible = SCHEMA_VERSION.saturating_add(1_000);
+    let result = env.as_contract(&contract_id, || {
+        crate::upgrade_snapshot::capture(&env, &hash(&env, 0x99), incompatible)
+    });
+    assert!(
+        result.is_err(),
+        "capture must propagate schema comparison errors"
+    );
+    env.as_contract(&contract_id, || {
+        assert!(
+            StorageClient::get_previous_upgrade(&env).is_none(),
+            "snapshot must not be written when comparison fails"
+        );
+    });
+}

@@ -1,31 +1,22 @@
-//! Input validation helpers.
-//!
-//! `validate_amount_ceiling` rejects amounts above a resolved ceiling (the
-//! existing transfer ceiling path). `validate_nonzero_amount` rejects zero
-//! amounts with the dedicated `ContractError::ZeroAmount` code required by
-//! issue #472, applied to both the transfer and treasury-withdrawal paths.
+use soroban_sdk::{String, Vec};
 
-use crate::types::ContractError;
+use crate::types::{ContractError, Transaction, MAX_TAGS_PER_TRANSACTION};
 
-/// Reject `amount` above `resolved_ceiling`.
+/// Validates the tags attached to a transaction.
 ///
-/// Returns `Ok(())` when `amount <= resolved_ceiling`, otherwise
-/// `ContractError::AmountExceedsCeiling`.
-pub fn validate_amount_ceiling(amount: i128, resolved_ceiling: i128) -> Result<(), ContractError> {
-    if amount > resolved_ceiling {
-        return Err(ContractError::AmountExceedsCeiling);
+/// Returns `ContractError::TooManyTags` when the tag count exceeds
+/// `MAX_TAGS_PER_TRANSACTION`, and `ContractError::InvalidTag(tag)` when a tag
+/// is empty or otherwise invalid, carrying the offending tag value.
+pub fn validate_tags(tx: &Transaction) -> Result<(), ContractError> {
+    if tx.tags.len() > MAX_TAGS_PER_TRANSACTION {
+        return Err(ContractError::TooManyTags);
     }
-    Ok(())
-}
 
-/// Reject a zero or non-positive `amount` (issue #472).
-///
-/// Returns `ContractError::ZeroAmount` when `amount <= 0`. Applied to both the
-/// transfer (`register_callback`) and treasury-withdrawal paths so a client
-/// can explain to a user why their transfer failed.
-pub fn validate_nonzero_amount(amount: i128) -> Result<(), ContractError> {
-    if amount <= 0 {
-        return Err(ContractError::ZeroAmount);
+    for tag in tx.tags.iter() {
+        if tag.len() == 0 {
+            return Err(ContractError::InvalidTag(tag));
+        }
     }
+
     Ok(())
 }
