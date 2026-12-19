@@ -38,6 +38,23 @@ fn hash(env: &Env, fill: u8) -> BytesN<32> {
     BytesN::from_array(env, &[fill; 32])
 }
 
+// ─── #540 reject zero relay threshold ─────────────────────────────────────────
+
+#[test]
+fn test_set_relay_threshold_rejects_zero() {
+    let (_env, client, _) = setup();
+    let before = client.relay_threshold();
+    assert_eq!(
+        client.try_set_relay_threshold(&0),
+        Err(Ok(ContractError::InvalidThreshold))
+    );
+    assert_eq!(
+        client.relay_threshold(),
+        before,
+        "stored threshold must be unchanged after rejecting zero"
+    );
+}
+
 // ─── #81 Timelocked upgrade ───────────────────────────────────────────────────
 
 #[test]
@@ -228,6 +245,3 @@ fn test_upgrade_rollback_history_round_trip() {
     assert!(!client.last_upgrade_migrated());
 
     // Rollback guard path is clear; attempting the swap
-
-
-/* … truncated 3 chars — edit only what you need near the top … */

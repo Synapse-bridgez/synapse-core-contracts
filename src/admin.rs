@@ -75,18 +75,22 @@ pub fn require_relay_or_admin(
 ///
 /// Used by the two-step admin transfer's accept step. Authenticates `caller`
 /// via `require_auth()` and then compares it against `pending_admin`. Returns
-/// [`ContractError::NotPendingAdmin`] when the caller is authenticated but is
-/// not the pending admin.
+/// [`ContractError::NoPendingAdmin`] when no admin transfer is in flight, and
+/// [`ContractError::NotPendingAdmin`] when a transfer is pending but the caller
+/// is not the pending admin.
 ///
 /// # Errors
+/// - [`ContractError::NoPendingAdmin`] — no admin transfer is pending.
 /// - [`ContractError::NotPendingAdmin`] — caller is not the pending admin.
 pub fn require_pending_admin(
     caller: &Address,
+    pending_admin: &Option<Address>,
 ) -> Result<(), ContractError> {
     caller.require_auth();
-    if caller == admin {
-        return Err(ContractError::Unauthorised);
-    }
+    let pending_admin = match pending_admin {
+        Some(pending_admin) => pending_admin,
+        None => return Err(ContractError::NoPendingAdmin),
+    };
     if caller != pending_admin {
         return Err(ContractError::NotPendingAdmin);
     }

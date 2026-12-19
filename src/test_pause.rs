@@ -7,8 +7,9 @@
 #![cfg(test)]
 
 use soroban_sdk::testutils::Address as _;
-use soroban_sdk::{Address, Env, String};
+use soroban_sdk::{Address, Env, String, TryFromVal, Val};
 
+use crate::types::PauseState;
 use crate::{SynapseCoreContract, SynapseCoreContractClient};
 
 fn setup() -> (Env, SynapseCoreContractClient<'static>, Address) {
@@ -59,4 +60,32 @@ fn get_pause_state_requires_no_auth() {
     let (_env, client, _admin) = setup();
     let state = client.get_pause_state();
     assert!(!state.paused);
+}
+
+#[test]
+fn pause_state_serialization_round_trips_every_variant() {
+    let env = Env::default();
+    let reason = String::from_str(&env, "maintenance");
+
+    let variants = [
+        PauseState {
+            paused: false,
+            reason: None,
+        },
+        PauseState {
+            paused: true,
+            reason: None,
+        },
+        PauseState {
+            paused: true,
+            reason: Some(reason.clone()),
+        },
+    ];
+
+    for state in variants {
+        let encoded: Val = state.clone().into_val(&env);
+        let decoded = PauseState::try_from_val(&env, &encoded)
+            .expect("PauseState must deserialize from its stored encoding");
+        assert_eq!(decoded, state);
+    }
 }

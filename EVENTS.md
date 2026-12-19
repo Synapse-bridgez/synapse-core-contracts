@@ -43,11 +43,18 @@ any events restored by issues #32–#40.
 | `relay` | `id: u64`, `relayer: Address` | `relay` | — |
 | `pause` | `paused: bool`, `by: Address` | `pause`, `unpause` | — |
 | `upgrade` | `version: u32`, `by: Address` | `upgrade` | — |
+| `batch_processed` | `batch_id: u64`, `processed: u32`, `failed: u32` | `emit_batch_processed` | — |
 
 > **Note on ordering (issue #45):** the only entry point that publishes more
 > than one event is `complete_transaction`, which emits `status` followed by
 > `done`. All other entry points publish exactly one event, so no ordering
 > guarantee applies beyond the single emission.
+
+> **Note on `batch_processed` (issue #543):** the `batch_processed` payload is
+> emitted by `emit_batch_processed` in `final_events.rs`. Its fields, in exact
+> serialization order, are `batch_id: u64`, `processed: u32`, `failed: u32`.
+> The consumer guide (`docs/event-consumer-guide.md`) and
+> `event_conformance_manifest.toml` must agree with this row.
 
 ## 3. Explicitly excluded topics
 
@@ -140,4 +147,3 @@ Each multi-event entry point above has a dedicated ordering-assertion test that
 checks the position of events in the emitted events vector. These tests are
 collected and verified together to keep this document in sync with the
 contract's behavior.
-
