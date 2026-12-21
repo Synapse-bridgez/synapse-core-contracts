@@ -217,3 +217,9 @@ Before merging any change that touches events:
 - [ ] `event_decoder_covers_catalogued_topics` passes.
 - [ ] `event_conformance_manifest.toml` has one `[[event]]` block per live
       §2 row, with fields matching the Rust struct in name, type and order.
+- [ ] The emitter traits' documented contract
+      (`EventEmitter` / `ContractEventEmitter` in `src/events.rs`) still holds
+      for any new emitter: one method per event named after the manifest's
+      `emitter_fn`, ordering claims only where `EVENTS.md` §6 defines them,
+      publication after the durable write, exactly one emission per accepted
+      state change.
