@@ -14,7 +14,7 @@ topic-filtering guidance for common use cases.
 ## 1. Topic layout
 
 Every event is published with **two** topics and a typed struct payload
-(see [`EVENTS.md` §1](../EVENTS.md#1-wire-format)):
+(see [`EVENTS.md` §1](../EVENTS.md#1-conventions)):
 
 ```text
 topics: [ Symbol("synapse"), Symbol("<event_name>") ]
@@ -23,8 +23,9 @@ data:   #[contracttype] struct, encoded as an XDR map keyed by field name
 
 Filter on `topics[0] == "synapse"` and dispatch on `topics[1]`. The full list of
 `topics[1]` values, with the struct each one carries, is the
-[`EVENTS.md` §2 table](../EVENTS.md#2-implementation-status). That table is
-machine-checked against `src/events.rs` in CI
+[`EVENTS.md` §2 table](../EVENTS.md#2-event-catalogue). That table is
+machine-checked against `src/events.rs` and
+`event_conformance_manifest.toml` in CI
 (`event_decoder_covers_catalogued_topics`), so it is the list a decoder must
 cover.
 
@@ -43,8 +44,9 @@ Only a few arms are shown here.
 use soroban_sdk::{Env, Symbol, TryFromVal, Val, Vec};
 
 // Copied verbatim from src/events.rs.
-use crate::synapse_events::{
+use crate::events::{
     EventStatusChanged, EventTransactionCompleted, EventTransactionRegistered,
+    EventUpgradeRolledBack,
 };
 
 #[derive(Debug)]
@@ -53,6 +55,7 @@ pub enum ContractEvent {
     StatusChanged(EventStatusChanged),
     Completed(EventTransactionCompleted),
     // … one variant per topic in EVENTS.md §2
+    RolledBack(EventUpgradeRolledBack),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -95,15 +98,27 @@ pub fn decode(env: &Env, topics: &Vec<Val>, data: Val) -> Result<ContractEvent, 
         EventTransactionCompleted::try_from_val(env, &data)
             .map(ContractEvent::Completed)
             .map_err(malformed)
+    } else if name == Symbol::new(env, "rollback") {
+        EventUpgradeRolledBack::try_from_val(env, &data)
+            .map(ContractEvent::RolledBack)
+            .map_err(malformed)
     } else {
         Err(DecodeError::UnknownTopic(name))
     }
 }
 ```
 
-Two topic pairs share a struct: `rs_prop` / `rs_canc` both carry
-`EventRelaySignerChange`, and `rs_add` / `rs_rm` both carry
-`EventRelaySignerMembership`. Dispatch on the topic, not the payload shape.
+Sibling topics carry distinct structs: `rs_prop` carries
+`EventRelaySignerChangeProposed` and `rs_canc` carries
+`EventRelaySignerChangeCancelled`, while `rs_add` / `rs_rm` both carry an
+`admin` + `signer` + `ledger` membership payload (`EventRelaySignerAdded` /
+`EventRelaySignerRemoved`). Dispatch on the topic, not on the payload shape.
+The same applies to the upgrade lifecycle: `upgrade`, `up_prop`, `up_can`,
+`up_fin` and `rollback` each carry their own struct — `rollback` carries
+`EventUpgradeRolledBack { admin, restored_wasm_hash, schema_version, ledger }`
+(issue #627) and is the terminal event of the rollback path, so a consumer can
+treat receiving it as "the previous code is live again" without waiting for a
+further event.
 
 ### Validating against a real testnet deployment
 
@@ -182,7 +197,7 @@ event shares `topics[0] = "synapse"`, so filter on `topics[1]`.
 | Collateral / fee accounting | `bonded`, `unbondrq`, `unbondcl`, `slashed`, `tierset`, `rebate`, `param` | Wave 2 economics. |
 
 **Ordering.** Within one invocation, events are emitted in the order listed in
-[EVENTS.md §4](../EVENTS.md#4-additive-trailing-field-pattern-required-convention).
+[EVENTS.md §6](../EVENTS.md#6-event-ordering-guarantees).
 `getEvents` returns them in ledger order; use the ledger sequence and the
 event's paging token for global ordering.
 
@@ -200,3 +215,5 @@ Before merging any change that touches events:
 - [ ] The decoder was validated against real testnet events, with tx hashes in
       the PR description.
 - [ ] `event_decoder_covers_catalogued_topics` passes.
+- [ ] `event_conformance_manifest.toml` has one `[[event]]` block per live
+      §2 row, with fields matching the Rust struct in name, type and order.

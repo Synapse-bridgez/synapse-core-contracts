@@ -377,3 +377,381 @@ type = "String"
 [[event.fields]]
 name = "ledger"
 type = "u32"
+
+# ─────────────────────────────────────────────────────────────────────────────
+
+[[event]]
+struct_name = "EventTransactionCancelled"
+topic       = "cancel"
+emitter_fn  = "transaction_cancelled"
+
+[[event.fields]]
+name = "tx_id"
+type = "String"
+
+[[event.fields]]
+name = "reason"
+type = "String"
+
+[[event.fields]]
+name = "ledger"
+type = "u32"
+
+# ─────────────────────────────────────────────────────────────────────────────
+
+[[event]]
+struct_name = "EventRelaySignerAdded"
+topic       = "rs_add"
+emitter_fn  = "relay_signer_added"
+
+[[event.fields]]
+name = "admin"
+type = "soroban_sdk::Address"
+
+[[event.fields]]
+name = "signer"
+type = "soroban_sdk::Address"
+
+[[event.fields]]
+name = "ledger"
+type = "u32"
+
+# ─────────────────────────────────────────────────────────────────────────────
+
+[[event]]
+struct_name = "EventRelaySignerRemoved"
+topic       = "rs_rm"
+emitter_fn  = "relay_signer_removed"
+
+[[event.fields]]
+name = "admin"
+type = "soroban_sdk::Address"
+
+[[event.fields]]
+name = "signer"
+type = "soroban_sdk::Address"
+
+[[event.fields]]
+name = "ledger"
+type = "u32"
+
+# ─────────────────────────────────────────────────────────────────────────────
+
+[[event]]
+struct_name = "EventRelaySignerChangeProposed"
+topic       = "rs_prop"
+emitter_fn  = "relay_signer_change_proposed"
+
+[[event.fields]]
+name = "admin"
+type = "soroban_sdk::Address"
+
+[[event.fields]]
+name = "pending_signer"
+type = "soroban_sdk::Address"
+
+[[event.fields]]
+name = "eta_ledger"
+type = "u32"
+
+[[event.fields]]
+name = "ledger"
+type = "u32"
+
+# ─────────────────────────────────────────────────────────────────────────────
+
+[[event]]
+struct_name = "EventRelaySignerChangeCancelled"
+topic       = "rs_canc"
+emitter_fn  = "relay_signer_change_cancelled"
+
+[[event.fields]]
+name = "admin"
+type = "soroban_sdk::Address"
+
+[[event.fields]]
+name = "ledger"
+type = "u32"
+
+# ─────────────────────────────────────────────────────────────────────────────
+
+[[event]]
+struct_name = "EventUpgradeProposed"
+topic       = "up_prop"
+emitter_fn  = "upgrade_proposed"
+
+[[event.fields]]
+name = "admin"
+type = "soroban_sdk::Address"
+
+[[event.fields]]
+name = "wasm_hash"
+type = "soroban_sdk::BytesN<32>"
+
+[[event.fields]]
+name = "schema_version"
+type = "u32"
+
+[[event.fields]]
+name = "eta_ledger"
+type = "u32"
+
+[[event.fields]]
+name = "ledger"
+type = "u32"
+
+# ─────────────────────────────────────────────────────────────────────────────
+
+[[event]]
+struct_name = "EventUpgradeCancelled"
+topic       = "up_can"
+emitter_fn  = "upgrade_cancelled"
+
+[[event.fields]]
+name = "admin"
+type = "soroban_sdk::Address"
+
+[[event.fields]]
+name = "wasm_hash"
+type = "soroban_sdk::BytesN<32>"
+
+[[event.fields]]
+name = "ledger"
+type = "u32"
+
+# ─────────────────────────────────────────────────────────────────────────────
+
+[[event]]
+struct_name = "EventUpgradeFinalized"
+topic       = "up_fin"
+emitter_fn  = "upgrade_finalized"
+
+[[event.fields]]
+name = "admin"
+type = "soroban_sdk::Address"
+
+[[event.fields]]
+name = "wasm_hash"
+type = "soroban_sdk::BytesN<32>"
+
+[[event.fields]]
+name = "schema_version"
+type = "u32"
+
+[[event.fields]]
+name = "ledger"
+type = "u32"
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Upgrade rollback (issue #627). The issue text calls the emitter
+# `emit_upgrade_rollback`; in this repository the free helper is
+# `emit_upgrade_rolled_back` and the trait method is `upgrade_rolled_back`
+# (see EVENTS.md §2 note). Payload fields must stay in this exact order.
+
+[[event]]
+struct_name = "EventUpgradeRolledBack"
+topic       = "rollback"
+emitter_fn  = "upgrade_rolled_back"
+
+[[event.fields]]
+name = "admin"
+type = "soroban_sdk::Address"
+
+[[event.fields]]
+name = "restored_wasm_hash"
+type = "soroban_sdk::BytesN<32>"
+
+[[event.fields]]
+name = "schema_version"
+type = "u32"
+
+[[event.fields]]
+name = "ledger"
+type = "u32"
+
+# ─────────────────────────────────────────────────────────────────────────────
+
+[[event]]
+struct_name = "EventMigrationExecuted"
+topic       = "migrate"
+emitter_fn  = "migration_executed"
+
+[[event.fields]]
+name = "migration_id"
+type = "u32"
+
+[[event.fields]]
+name = "caller"
+type = "soroban_sdk::Address"
+
+[[event.fields]]
+name = "ledger"
+type = "u32"
+
+# ─────────────────────────────────────────────────────────────────────────────
+
+[[event]]
+struct_name = "EventUpgradeSelfCheckPassed"
+topic       = "chk_pass"
+emitter_fn  = "upgrade_self_check_passed"
+
+[[event.fields]]
+name = "schema_version"
+type = "u32"
+
+[[event.fields]]
+name = "ledger"
+type = "u32"
+
+# ─────────────────────────────────────────────────────────────────────────────
+
+[[event]]
+struct_name = "EventUpgradeSelfCheckFailed"
+topic       = "chk_fail"
+emitter_fn  = "upgrade_self_check_failed"
+
+[[event.fields]]
+name = "schema_version"
+type = "u32"
+
+[[event.fields]]
+name = "ledger"
+type = "u32"
+
+# ─────────────────────────────────────────────────────────────────────────────
+
+[[event]]
+struct_name = "EventDisputeRaised"
+topic       = "dispute"
+emitter_fn  = "dispute_raised"
+
+[[event.fields]]
+name = "tx_id"
+type = "String"
+
+[[event.fields]]
+name = "reason"
+type = "String"
+
+[[event.fields]]
+name = "caller"
+type = "soroban_sdk::Address"
+
+[[event.fields]]
+name = "ledger"
+type = "u32"
+
+# ─────────────────────────────────────────────────────────────────────────────
+
+[[event]]
+struct_name = "EventDisputeResolved"
+topic       = "dsprslvd"
+emitter_fn  = "dispute_resolved"
+
+[[event.fields]]
+name = "tx_id"
+type = "String"
+
+[[event.fields]]
+name = "upheld"
+type = "bool"
+
+[[event.fields]]
+name = "caller"
+type = "soroban_sdk::Address"
+
+[[event.fields]]
+name = "ledger"
+type = "u32"
+
+# ─────────────────────────────────────────────────────────────────────────────
+
+[[event]]
+struct_name = "EventTransactionMerged"
+topic       = "merged"
+emitter_fn  = "transaction_merged"
+
+[[event.fields]]
+name = "primary"
+type = "String"
+
+[[event.fields]]
+name = "duplicate"
+type = "String"
+
+[[event.fields]]
+name = "reason"
+type = "String"
+
+[[event.fields]]
+name = "caller"
+type = "soroban_sdk::Address"
+
+[[event.fields]]
+name = "ledger"
+type = "u32"
+
+# ─────────────────────────────────────────────────────────────────────────────
+
+[[event]]
+struct_name = "EventTransactionRetried"
+topic       = "retry"
+emitter_fn  = "transaction_retried"
+
+[[event.fields]]
+name = "tx_id"
+type = "String"
+
+[[event.fields]]
+name = "retry_count"
+type = "u32"
+
+[[event.fields]]
+name = "caller"
+type = "soroban_sdk::Address"
+
+[[event.fields]]
+name = "ledger"
+type = "u32"
+
+# ─────────────────────────────────────────────────────────────────────────────
+
+[[event]]
+struct_name = "EventTransactionPartialSettled"
+topic       = "partial"
+emitter_fn  = "transaction_partially_settled"
+
+[[event.fields]]
+name = "tx_id"
+type = "String"
+
+[[event.fields]]
+name = "settled_amount"
+type = "i128"
+
+[[event.fields]]
+name = "ledger"
+type = "u32"
+
+# ─────────────────────────────────────────────────────────────────────────────
+
+[[event]]
+struct_name = "EventForwardingIntent"
+topic       = "fwd"
+emitter_fn  = "forwarding_intent"
+
+[[event.fields]]
+name = "tx_id"
+type = "String"
+
+[[event.fields]]
+name = "route"
+type = "u64"
+
+[[event.fields]]
+name = "caller"
+type = "soroban_sdk::Address"
+
+[[event.fields]]
+name = "ledger"
+type = "u32"
