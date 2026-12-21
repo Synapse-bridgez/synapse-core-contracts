@@ -3,6 +3,15 @@
 //! These tests assert the *sequence* of emitted events (not just presence) for
 //! every entry point that emits two or more events. See `EVENTS.md` for the
 //! documented ordering guarantees.
+//!
+//! NOTE (module-hygiene wave): this module predates the restored module tree
+//! and still mixes call shapes that the restored entry points do not offer
+//! (`initialize(admin)`, `register_transaction`, `upgrade_finalize`,
+//! `raise_dispute`, `Callback` batch items) plus drift-fixture helpers
+//! (`EventEntry`, `Report`, `check_conformance`) that are not defined in the
+//! tree. Its topic-constant and drift-fixture assertions remain the reference
+//! for the `EVENT_*` decode coverage; the call-shape mismatches are enumerated
+//! in `QUARANTINE.md`.
 
 #![cfg(test)]
 
@@ -459,5 +468,4 @@ fn events_module_exposes_expected_symbols() {
     let _ = events::EVENT_DISPUTE_RAISED;
     let _ = events::EVENT_DISPUTE_RESOLVED;
     let _ = &env;
-}
 }

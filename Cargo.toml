@@ -9,6 +9,13 @@ description = "Synapse Core – on-chain transaction registry and phase router f
 [lib]
 crate-type = ["cdylib"]
 
+# Deliberately empty feature set: the WASM size gate's self-test fixture
+# (src/size_gate_fixture.rs) compiles only with `--features size-gate-fixture`
+# on a wasm target, so the feature must exist but stay off for every normal
+# build (see scripts/check_wasm_size.sh).
+[features]
+size-gate-fixture = []
+
 [[bin]]
 name = "compare-schema-versions"
 path = "src/bin/compare_schema_versions.rs"
