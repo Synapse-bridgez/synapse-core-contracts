@@ -111,7 +111,7 @@ make check
 `make check` locally means the same commit will pass CI.
 
 Each stage prints a `==> stage: <name>` banner before it runs. If a stage
-fails, `make check` prints `!! stage failed: <name>` and exits non-zero, so
+fails, `make check` prints `make check: stage '<name>' failed` and exits non-zero, so
 the failing stage is named directly in the output.
 
 | Target       | What it runs                                                    |
