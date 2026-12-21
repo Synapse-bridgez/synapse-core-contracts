@@ -49,9 +49,16 @@ Routine, non-retry-safe, non-alert-worthy failures should be dropped.
 | 3 | `InvalidInput` | `Validation` | no | no | Arguments failed validation. |
 | 4 | `AlreadyExists` | `Validation` | no | no | Entity already present; drop the call. |
 | 5 | `InsufficientFunds` | `Funds` | no | yes | Balance too low to satisfy the operation. |
-| 6 | `DisputeClosed` | `State` | no | no | Operation attempted against a closed dispute. |
+| 6 | `DisputeClosed` | `Dispute` | no | no | Operation attempted against a closed dispute. |
 | 7 | `StateConflict` | `State` | yes | no | Transient state mismatch; safe to retry. |
 | 8 | `Internal` | `Internal` | no | yes | Invariant violation; requires investigation. |
+| 9 | `ContractPaused` | `State` | no | no | Ingestion and mutation are halted by the emergency pause. |
+| 10 | `AmountCeilingExceeded` | `Validation` | no | no | Amount exceeds the applicable (global or per-anchor) ceiling. |
+| 11 | `BatchBudgetExceeded` | `Validation` | no | no | Batch exceeds its conservative resource budget (#173). |
+| 12 | `SnapshotUnavailable` | `Internal` | no | yes | Pre-upgrade snapshot could not be captured (#625). |
+| 13 | `SignerSetEmpty` | `State` | no | yes | Relay signer set is empty, so no threshold can apply (#624). |
+| 14 | `WithdrawalProposalMismatch` | `Auth` | no | yes | Withdrawal restated different terms than the recorded proposal. |
+| 15 | `WithdrawalCapExceeded` | `Funds` | no | yes | Withdrawal would exceed the per-epoch treasury cap (ADR-0008). |
 
 > The table above is kept in lockstep with the `ContractError` enum by the
 > completeness test in `src/lib.rs`, which enumerates every variant and asserts
@@ -61,12 +68,13 @@ Routine, non-retry-safe, non-alert-worthy failures should be dropped.
 ## Error-code budget (Soroban's 50-variant cap)
 
 Soroban caps a `#[contracterror]` enum at **50 cases**. The pre-squash feature
-set needed **61** conceptually distinct errors, so `ContractError` is a
-*consolidation* of those 61 into ≤50 actual variants. This section is the
-canonical mapping from "conceptually distinct error" to "actual variant" and
-explains every merge decision. The authoritative decision record lives in
-`DECISIONS.md` under the existing "Error-code budget" header; this table is the
-operational companion.
+set needed **61** conceptually distinct errors, so `ContractError` remains a
+*consolidation* of those concepts: **15** actual variants (codes 1–15 above),
+each conceptually distinct failure mapping onto exactly one of them. This
+section is the canonical mapping from "conceptually distinct error" to "actual
+variant" and explains every merge decision. The authoritative decision record
+lives in `DECISIONS.md` under the existing "Error-code budget" header; this
+table is the operational companion.
 
 ### Merge rules
 
@@ -77,28 +85,38 @@ on `ErrorCategory`.
 2. **Detail moves to events.** Where two conceptually-different errors share a
 variant, the disambiguating detail (which entry point, which transition) is
 emitted in the corresponding event, not encoded as a separate variant.
-3. **Codes are stable.** A merged variant keeps the code of its primary
-concept; the folded concepts are documented below and never renumbered.
+3. **Codes are stable.** A merged concept keeps the code of the variant it maps
+onto; folded concepts are never renumbered.
 
-### Consolidation map (61 concepts → ≤50 variants)
+### Consolidation map (61 concepts → 15 variants)
+
+Folded concepts surface in code as **associated-const aliases** of their
+consolidated variant (declared at the bottom of `src/types.rs`), so call sites
+keep using the precise name — including in `match` patterns and in
+`Err(Ok(ContractError::…))` test assertions — while the on-chain code space
+stays within the cap. The alias list is the code-level mirror of this table;
+keep the two in lockstep.
 
 | Concept(s) folded | Actual variant | Category | Rationale |
 | --- | --- | --- | --- |
-| `AlreadyInitialized` | `AlreadyExists` | `Validation` | Same "entity already present" category; init is just another entity. |
-| `SchemaVersionMismatch`, `InvalidSchemaCompatRange` | `InvalidInput` | `Validation` | Both are caller-supplied schema arguments that failed validation. |
-| `CannotCancel`, `AlreadyCancelled` | `StateConflict` | `State` | Both are "the state machine forbids this cancel"; retry-safe. |
-| `RetryLimitExceeded` | `StateConflict` | `State` | Ordering/transient condition; retry-safe, same category. |
-| `SelfCheckFailed` | `Internal` | `Internal` | Invariant violation; alert-worthy. |
-| `TimelockNotElapsed` | `StateConflict` | `State` | Ordering condition; retry-safe once the timelock passes. |
-| `NoPendingChange`, `NothingToRollback` | `NotFound` | `Lookup` | Nothing to act on; drop the call. |
-| `UnknownMigration` | `NotFound` | `Lookup` | Referenced migration does not exist. |
-| `MigrationFailed` | `Internal` | `Internal` | Invariant violation during migration; alert-worthy. |
-| `UpgradeNotReversible` | `StateConflict` | `State` | State machine forbids the upgrade; not retry-safe. |
+| `Unauthorised`, `NotAuthorized`, `NotRelaySigner`, `WithdrawalNotRelaySigner` | `Unauthorized` | `Auth` | Same authorization-failure category; the entry point and its event carry the detail. |
+| `NotInitialised` / `NotInitialized`, `TransactionNotFound`, `ParamNotFound`, `AnchorTierNotFound`, `NoPendingUnbond`, `NoPendingWithdrawal`, `NoPendingAdminTransfer`, `NoPendingChange`, `NothingToRollback`, `UnknownMigration` | `NotFound` | `Lookup` | Nothing to act on; drop the call. |
+| `InvalidPayload`, `StringTooLong`, `InvalidStellarAccount`, `InvalidAssetCode`, `InvalidAssetIssuer`, `InvalidAmount`, `MissingIdempotencyKey`, `InvalidParamName`, `InvalidParamValue`, `InvalidTierLabel`, `InvalidRebateBps`, `InvalidBatchSize`, `InvalidDelay`, `InvalidThreshold`, `InvalidPageLimit`, `InvalidAdminNominee`, `InvalidWithdrawalAmount`, `InvalidBondAmount`, `InvalidSlashEvidence`, `MergeSelf`, `SchemaVersionMismatch`, `InvalidSchemaCompatRange` | `InvalidInput` | `Validation` | All are caller-supplied arguments that failed validation. |
+| `AlreadyInitialised` / `AlreadyInitialized`, `DuplicateRequest`, `DuplicateSettled`, `SignerAlreadyExists`, `UnbondAlreadyPending`, `AlreadyMerged` | `AlreadyExists` | `Validation` | Same "entity already present" category; init is just another entity. |
+| `InsufficientBond`, `InsufficientTreasuryBalance` | `InsufficientFunds` | `Funds` | Balance too low for the requested operation. |
+| `InvalidStatusTransition`, `CannotCancel`, `AlreadyCancelled`, `RetryLimitExceeded`, `TimelockNotElapsed`, `TimelockRequired`, `UnbondDelayNotElapsed`, `QuorumNotMet`, `UpgradeNotReversible` | `StateConflict` | `State` | The state machine forbids this; ordering-related folds are retry-safe. |
+| `SelfCheckFailed`, `MigrationFailed`, `ArithmeticOverflow`, `TreasuryNotConfigured` | `Internal` | `Internal` | Invariant violation; alert-worthy. |
+| `WithdrawalProposalMismatch` (kept first-class) | `WithdrawalProposalMismatch` | `Auth` | Distinct alert-worthy signal for a substituted treasury proposal (ADR-0008); not folded, because paging on it is a compensating control for R-06. |
+| `WithdrawalCapExceeded` (kept first-class) | `WithdrawalCapExceeded` | `Funds` | Distinct per-epoch-cap breach (ADR-0008); needed separately from a plain balance shortfall. |
+| `SignerSetEmpty` (new, #624) | `SignerSetEmpty` | `State` | A threshold configured over an empty effective signer set (legacy one-of-one fallback included) is unusable and indicates missing or destroyed signer storage; alert-worthy, not retry-safe. |
+| `SnapshotUnavailable` (new, #625) | `SnapshotUnavailable` | `Internal` | Pre-upgrade snapshot capture failed because the live WASM hash or recorded schema version is unavailable (ADR-0005); fail closed before any upgrade attempt, and page an operator. |
 
 All other concepts map 1:1 to their own variant. The result is a single
-`ContractError` enum with **≤50 variants**, asserted at compile time by the
-variant-count guard in `src/types.rs` so a future PR cannot silently regress
-past the cap.
+`ContractError` enum with **15 variants**, asserted at compile time by the
+variant-count guard in `src/types.rs` (`CONTRACT_ERROR_VARIANT_COUNT <=
+MAX_CONTRACT_ERROR_VARIANTS`) so a future PR cannot silently regress past the
+50-case cap; `src/lib.rs`'s completeness test additionally fails if a variant
+is missing from the table above.
 
 ## Coordination
 
