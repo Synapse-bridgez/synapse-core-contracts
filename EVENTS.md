@@ -91,6 +91,20 @@ topic column must stay the second column and every row must begin with
 | [`EventGuardianAdminRevoked`] | `guardian` | — (tracked) | — | Restoration tracked in #199; distinct from `propose`/`admin` so monitoring can tell an emergency revocation from a planned handoff. |
 | [`EventAutoPaused`] | `apause` | — (tracked) | — | Restoration tracked in #199. |
 | [`EventAutoUnpaused`] | `aunpause` | — (tracked) | — | Restoration tracked in #199. |
+| Topic | Fields (`#[contracttype]`, declaration order) | Emitting entry point | Guaranteed ordering |
+| --- | --- | --- | --- |
+| `init` | `admin: Address`, `version: u32` | `initialize` | — |
+| `reg` | `account: Address`, `role: u32` | `register` | — |
+| `status` | `id: u64`, `status: u32` | `update_status`, `complete_transaction` | In `complete_transaction`: `status` is emitted **before** `done`. |
+| `done` | `id: u64`, `result: Bytes` | `complete_transaction` | In `complete_transaction`: emitted **after** `status`. |
+| `fail` | `id: u64`, `reason: Symbol` | `fail_transaction` | — |
+| `propose` | `id: u64`, `proposer: Address`, `payload: Bytes` | `propose` | — |
+| `admin` | `admin: Address`, `action: Symbol` | `set_admin` | — |
+| `relay` | `id: u64`, `relayer: Address` | `relay` | — |
+| `pause` | `paused: bool`, `by: Address` | `pause`, `unpause` | — |
+| `upgrade` | `version: u32`, `by: Address` | `upgrade` | — |
+| `batch_rej` | `batch_id: u64`, `error_code: u32` | `process_batch` | Emitted on the rejection path **before** `process_batch` returns the error; the success-path `batch` event shape is unchanged. |
+| `batch_processed` | `batch_id: u64`, `processed: u32`, `failed: u32` | `emit_batch_processed` | — |
 
 ### Emitted but not yet catalogued (tracked)
 
@@ -98,6 +112,18 @@ The Wave 2 events below have working emitters and committed snapshot fixtures,
 but no §2 row yet. They are enumerated by the snapshot suite's
 `UNCATALOGUED_TOPICS` list, which fails when the set changes, so adding or
 removing one is a deliberate, reviewed change:
+> **Note on batch rejection (issue #554):** when `process_batch` rejects a batch
+> entry mid-processing, it emits `batch_rej` carrying the batch identifier and
+> the `ContractError` code (as `u32`) before returning the error, so off-chain
+> consumers can observe the rejection and its cause. The success-path `batch`
+> event is unchanged.
+> **Note on `batch_processed` (issue #543):** the `batch_processed` payload is
+> emitted by `emit_batch_processed` in `final_events.rs`. Its fields, in exact
+> serialization order, are `batch_id: u64`, `processed: u32`, `failed: u32`.
+> The consumer guide (`docs/event-consumer-guide.md`) and
+> `event_conformance_manifest.toml` must agree with this row.
+
+## 3. Explicitly excluded topics
 
 `param`, `bonded`, `unbondrq`, `unbondcl`, `slashed`, `tierset`, `rebate`.
 
@@ -218,3 +244,6 @@ checks the position of events in the emitted events vector, and each payload is
 pinned byte-for-byte by a fixture under `fixtures/event_snapshots/`. These
 checks are collected and verified together to keep this document in sync with
 the contract's behaviour.
+checks the position of events in the emitted events vector. These tests are
+collected and verified together to keep this document in sync with the
+contract's behavior.

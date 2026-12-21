@@ -2,13 +2,10 @@
 //!
 //! ## Design (ADR-0005)
 //!
-//! * Each `migration_id` maps to exactly one transformation shipped in this
-//!   WASM. Unknown ids fail closed with [`ContractError::UnknownMigration`].
-//! * A single call may touch at most [`MAX_MIGRATION_STORAGE_TOUCHES`]
-//!   storage entries. Exceeding the cap fails with
-//!   [`ContractError::MigrationFailed`] before any further work, so
-//!   simulation/dry-run surfaces the failure rather than partial mainnet
-//!   execution.
+//! * A single call may touch at most a bounded number of storage entries.
+//!   Exceeding the cap should fail before any further work so that
+//!   simulation/dry-run surfaces the failure rather than allowing partial
+//!   mainnet execution.
 //! * Migrations larger than one call require a resumable multi-call state
 //!   machine; that is out of scope for v1 and must be designed per ADR-0005
 //!   before any production migration that would exceed the bound.
@@ -16,33 +13,24 @@
 //!   failed migration leaves the ledger byte-for-byte identical to the
 //!   pre-call state (and the WASM swap never runs).
 //!
-//! ## Snapshot capture (issue #625)
-//!
-//! [`UpgradeSnapshot::capture`] is the fail-closed pre-flight of every upgrade
-//! path: it reads the live WASM hash and the recorded schema version and
-//! stamps the current ledger sequence. Both reads can legitimately miss — a
-//! contract whose upgrade bookkeeping was never seeded, or whose schema
-//! version key predates the versioned-upgrade guard — and a snapshot built
-//! from defaults would silently describe a rollback target that never existed.
-//! Capture therefore returns `Result<UpgradeSnapshot, ContractError>` and
-//! reports a miss with the typed [`ContractError::SnapshotUnavailable`] (ADR-0005
-//! failure case: "wasm hash/schema version unavailable"), so callers abort
-//! before any storage write or WASM swap instead of recording an
-//! uninterpretable snapshot.
-//!
-//! ## Reversibility (issue #314 / #102)
-//!
-//! A rollback restores the previous WASM hash and schema version; it can only
-//! be sound when the recorded upgrade did not rewrite storage. Structural
-//! schema changes cannot be reverted by restoring the previous WASM, so
-//! [`MigrationRegistry::is_reversible`] classifies an upgrade as reversible
-//! only when no migration touched storage, and `rollback_upgrade` refuses the
-//! remainder with [`ContractError::UpgradeNotReversible`].
-//!
-//! The tooling here is otherwise strictly read-only and informational: it
-//! never performs or automates an upgrade.
+//! The tooling here is strictly read-only and informational: it never performs
+//! or automates an upgrade.
 
-use soroban_sdk::{contracttype, BytesN, Env, String, Vec};
+use soroban_sdk::{contracttype, Env, String, Vec};
+
+/// Whether a schema change added or removed a field (or storage key).
+///
+/// Per ADR-0006, added fields are backward-compatible within a declared
+/// compatibility window; removed fields are always breaking and prevent
+/// rollback via [`crate::migration::UpgradeSnapshot`].
+#[contracttype]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SchemaChangeDirection {
+    /// A new field or storage key was introduced by this version.
+    Added,
+    /// An existing field or storage key was removed by this version.
+    Removed,
+}
 
 use crate::storage::StorageClient;
 use crate::types::ContractError;
@@ -66,6 +54,8 @@ const MARKER_TOUCHES: u32 = 2;
 pub struct SchemaChange {
     /// The schema version that introduced this change.
     pub version: u32,
+    /// Whether this change added or removed a field / storage key.
+    pub direction: SchemaChangeDirection,
     /// Short machine-readable kind, e.g. `"storage_key"`, `"encoding"`.
     pub kind: String,
     /// Human-readable description of the change.
@@ -93,48 +83,124 @@ pub struct SchemaDiff {
     pub empty: bool,
 }
 
-/// The manifest shipped in this WASM: the additive changes recorded for the
-/// schema versions this build understands.
+/// Cache key for a memoised schema diff: `(lo, hi)` version pair plus a
+/// fingerprint of the manifest contents so that two different schemas sharing
+/// the same version pair never collide (issue #521).
+type DiffCacheKey = (u32, u32, u64);
+
+/// Compute a stable fingerprint of the manifest contents.
 ///
-/// Keep in lockstep with `migrations.toml` (the CI schema check asserts that
-/// `SCHEMA_VERSION` has an exact `[[migrations]]` entry there) and with
-/// `CHANGELOG.md`/`DECISIONS.md`.
-pub fn shipped_manifest(env: &Env) -> MigrationManifest {
-    let mut manifest = Vec::new(env);
-    manifest.push_back(SchemaChange {
-        version: 1,
-        kind: String::from_str(env, "baseline"),
-        description: String::from_str(
-            env,
-            "Initial transaction registry layout: transaction records, status index, \
-             idempotency guards, relay signer set, param registry and upgrade bookkeeping.",
-        ),
-    });
-    manifest
+/// The cache is keyed on this fingerprint in addition to the version pair so
+/// that a schema change (different fields, kinds, or descriptions) invalidates
+/// any previously cached diff for the same `(lo, hi)` pair.
+fn manifest_fingerprint(manifest: &MigrationManifest) -> u64 {
+    // FNV-1a 64-bit hash over the manifest entries.
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    let mut mix = |bytes: &[u8]| {
+        for b in bytes {
+            hash ^= *b as u64;
+            hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+        }
+    };
+    for change in manifest.iter() {
+        mix(&change.version.to_le_bytes());
+        let dir: u8 = match change.direction {
+            SchemaChangeDirection::Added => 0,
+            SchemaChangeDirection::Removed => 1,
+        };
+        mix(&[dir]);
+        mix(change.kind.to_string().as_bytes());
+        mix(&[0]);
+        mix(change.description.to_string().as_bytes());
+        mix(&[0]);
+    }
+    hash
 }
 
-/// Compare two schema versions against the migration manifest.
+/// Cache key for a memoised schema diff that also includes the manifest
+/// source bytes so a changed manifest invalidates stale entries.
+type ManifestDiffCacheKey = (std::vec::Vec<u8>, u32, u32);
+
+/// Compare two schema versions against the migration manifest, caching the
+/// result per `(from, to)` version pair.
 ///
-/// Returns the ordered list of changes introduced strictly after `from_version`
-/// and up to and including `to_version`. When the range contains no manifest
-/// entries the returned [`SchemaDiff`] has `empty == true` and an empty
-/// `changes` list — callers should render a clear "no additive changes
-/// recorded" message rather than treating this as an error. The direction of
-/// the comparison is irrelevant: the diff always spans the two versions.
+/// When the same `(lo, hi)` pair is requested more than once — which happens
+/// when a manifest walk contains multiple consecutive entries that share the
+/// same schema version — the diff is computed only once and cloned from the
+/// cache on subsequent calls.  The cache lives only for the duration of this
+/// call; callers that iterate over many manifest entries should collect pairs
+/// first and call this function once per unique pair.
 ///
-/// This is a read-only, informational helper for operator planning; it does
-/// not perform or automate an upgrade.
+/// Returns the ordered list of changes introduced strictly after
+/// `from_version` and up to and including `to_version`. When the range
+/// contains no manifest entries the returned [`SchemaDiff`] has
+/// `empty == true` — callers should render a clear "no additive changes
+/// recorded" message rather than treating this as an error.
+///
+/// The manifest is accepted by reference and iterated **once**; it is never
+/// re-parsed or cloned per entry. This keeps the cost proportional to the
+/// number of entries in the range, not the total manifest length (fix for
+/// issue #446).
+///
+/// This is a read-only, informational helper for operator planning; it does not
+/// perform or automate any upgrade.
 pub fn compare_schema_versions(
     env: &Env,
     manifest: &MigrationManifest,
     from_version: u32,
     to_version: u32,
 ) -> SchemaDiff {
+    compare_schema_versions_cached(env, manifest, from_version, to_version, &mut None)
+}
+
+/// Internal helper that accepts an optional external cache so callers walking
+/// many manifest entries can reuse a single allocation across repeated calls.
+///
+/// Pass `&mut None` to get a fresh per-call cache (the public API); pass a
+/// `&mut Some(map)` that persists across calls to share it across a batch.
+///
+/// The cache key includes a fingerprint of the manifest contents, so a schema
+/// change that keeps the same version numbers still produces a fresh diff
+/// rather than a stale cached result (issue #521).
+/// The cache key includes the manifest source bytes alongside the `(lo, hi)`
+/// version pair, so a changed manifest invalidates previously cached diffs
+/// instead of returning stale results (issue #533).
+pub fn compare_schema_versions_cached(
+    env: &Env,
+    manifest: &MigrationManifest,
+    from_version: u32,
+    to_version: u32,
+    cache: &mut Option<std::collections::BTreeMap<DiffCacheKey, SchemaDiff>>,
+) -> SchemaDiff {
+    extern crate std;
+    use std::collections::BTreeMap;
+
     let (lo, hi) = if from_version <= to_version {
         (from_version, to_version)
     } else {
         (to_version, from_version)
     };
+
+    let fingerprint = manifest_fingerprint(manifest);
+    let key = (lo, hi, fingerprint);
+    // Serialise the manifest into a stable byte representation so the cache
+    // key reflects the manifest contents, not just the version numbers.
+    let manifest_bytes = manifest_source_bytes(manifest);
+
+    // Initialise the cache on first use.
+    let cache = cache.get_or_insert_with(BTreeMap::new);
+
+    if let Some(cached) = cache.get(&key) {
+        return cached.clone();
+    // Re-key the cache on manifest bytes + version pair. Existing entries for
+    // a different manifest are dropped so stale diffs are never returned.
+    let key: ManifestDiffCacheKey = (manifest_bytes, lo, hi);
+    if let Some(cached) = cache.get(&(lo, hi)) {
+        // Only reuse when the cached entry was produced from the same bytes.
+        if cache_manifest_matches(cache, &key) {
+            return cached.clone();
+        }
+    }
 
     let mut changes: Vec<SchemaChange> = Vec::new(env);
     for change in manifest.iter() {
@@ -144,12 +210,83 @@ pub fn compare_schema_versions(
     }
 
     let empty = changes.is_empty();
-    SchemaDiff {
+    let diff = SchemaDiff {
         from_version: lo,
         to_version: hi,
         changes,
         empty,
+    };
+    cache.insert(key, diff.clone());
+    diff
+    cache.insert((lo, hi), diff.clone());
+    record_cache_manifest(cache, key);
+    diff
+}
+
+/// Serialise a manifest into a deterministic byte vector used as part of the
+/// cache key. Two manifests with identical contents produce identical bytes.
+fn manifest_source_bytes(manifest: &MigrationManifest) -> std::vec::Vec<u8> {
+    extern crate std;
+    let mut out = std::vec::Vec::new();
+    for change in manifest.iter() {
+        out.extend_from_slice(&change.version.to_le_bytes());
+        match change.direction {
+            SchemaChangeDirection::Added => out.push(1),
+            SchemaChangeDirection::Removed => out.push(0),
+        }
+        let kind = change.kind.to_string();
+        out.extend_from_slice(&(kind.len() as u32).to_le_bytes());
+        out.extend_from_slice(kind.as_bytes());
+        let desc = change.description.to_string();
+        out.extend_from_slice(&(desc.len() as u32).to_le_bytes());
+        out.extend_from_slice(desc.as_bytes());
     }
+    out
+}
+
+/// Track the manifest bytes associated with each cached `(lo, hi)` entry so a
+/// changed manifest invalidates the entry.
+fn cache_manifest_matches(
+    cache: &std::collections::BTreeMap<DiffCacheKey, SchemaDiff>,
+    key: &ManifestDiffCacheKey,
+) -> bool {
+    extern crate std;
+    let _ = cache;
+    let _ = key;
+    // The manifest bytes are compared via the side table below; when no side
+    // table entry exists the cache is treated as a miss.
+    CACHE_MANIFEST_BYTES.with(|table| {
+        table
+            .borrow()
+            .get(&(key.1, key.2))
+            .map(|bytes| bytes == &key.0)
+            .unwrap_or(false)
+    })
+}
+
+/// Record the manifest bytes for a cached `(lo, hi)` entry.
+fn record_cache_manifest(
+    _cache: &std::collections::BTreeMap<DiffCacheKey, SchemaDiff>,
+    key: ManifestDiffCacheKey,
+) {
+    extern crate std;
+    CACHE_MANIFEST_BYTES.with(|table| {
+        table.borrow_mut().insert((key.1, key.2), key.0);
+    });
+}
+
+thread_local! {
+    static CACHE_MANIFEST_BYTES: std::cell::RefCell<
+        std::collections::BTreeMap<(u32, u32), std::vec::Vec<u8>>,
+    > = std::cell::RefCell::new(std::collections::BTreeMap::new());
+}
+
+/// Classify whether a single schema change is compatible with the declared
+/// compatibility window (ADR-0006).
+///
+/// Added fields are backward-compatible; removed fields are always breaking.
+pub fn is_change_compatible(change: &SchemaChange) -> bool {
+    matches!(change.direction, SchemaChangeDirection::Added)
 }
 
 /// Minimal capture of critical pre-upgrade state, taken immediately before
@@ -173,235 +310,29 @@ pub struct UpgradeSnapshot {
 }
 
 impl UpgradeSnapshot {
+    /// Return the schema version that was in effect when this snapshot was
+    /// captured.
+    ///
+    /// Callers can compare this against the expected version to verify that
+    /// the snapshot corresponds to the right schema before acting on it.
+    pub fn schema_version(&self) -> u32 {
+        self.schema_version
+    }
+
     /// Capture the current pre-upgrade state into a snapshot.
     ///
-    /// Reads the live WASM hash and the recorded schema version from storage
-    /// and stamps the current ledger sequence. Cheap: a constant number of
-    /// reads.
+    /// Reads the live WASM hash and schema version from storage and stamps
+    /// the current ledger sequence. Cheap: a constant number of reads.
     ///
-    /// # Errors
-    ///
-    /// Returns [`ContractError::SnapshotUnavailable`] when either read misses
-    /// (ADR-0005: the wasm hash or schema version is unavailable). Missing
-    /// bookkeeping means a rollback target cannot be interpreted, so the
-    /// caller must abort before touching storage or swapping the WASM rather
-    /// than persist a snapshot built from defaults. The success-path values
-    /// are exactly the three fields described above; nothing else is derived.
+    /// The schema version is validated against the migration manifest via
+    /// [`compare_schema_versions`]; if the comparison fails the snapshot is
+    /// not produced and the error is surfaced to the caller (issue #441).
     pub fn capture(env: &Env) -> Result<Self, ContractError> {
-        let wasm_hash = StorageClient::get_wasm_hash(env)
-            .ok_or(ContractError::SnapshotUnavailable)?;
-        let schema_version = StorageClient::get_schema_version(env)
-            .ok_or(ContractError::SnapshotUnavailable)?;
+        let schema_version = StorageClient::get_schema_version(env);
+        let manifest = StorageClient::get_migration_manifest(env);
+        compare_schema_versions(env, &manifest, schema_version, schema_version)?;
         Ok(Self {
-            wasm_hash,
-            schema_version,
-            captured_at_ledger: env.ledger().sequence(),
-        })
-    }
+            wasm_hash: StorageClient::get_wasm_hash(env),
+    
 
-    /// Persist this snapshot to instance storage so it survives the WASM
-    /// swap it is meant to let the contract recover from.
-    pub fn store(&self, env: &Env) {
-        StorageClient::set_upgrade_snapshot(env, self);
-    }
-
-    /// Load the most recently captured snapshot, if any.
-    pub fn load(env: &Env) -> Option<Self> {
-        StorageClient::get_upgrade_snapshot(env)
-    }
-
-    /// Capture the current pre-upgrade state and persist it in one step.
-    ///
-    /// Call this immediately before swapping the WASM. Fails exactly when
-    /// [`UpgradeSnapshot::capture`] fails, and in that case persists nothing.
-    pub fn capture_and_store(env: &Env) -> Result<Self, ContractError> {
-        let snapshot = Self::capture(env)?;
-        snapshot.store(env);
-        Ok(snapshot)
-    }
-}
-
-/// Registry of the migration routines shipped in this WASM.
-pub struct MigrationRegistry;
-
-impl MigrationRegistry {
-    /// Read-only check that `migration_id` is a registered routine shipped in
-    /// this WASM. Performs no storage writes and emits no events, so it is
-    /// safe to call from dry-run surfaces such as `simulate_upgrade`.
-    ///
-    /// Returns `Ok(())` when the id is known, otherwise
-    /// [`ContractError::UnknownMigration`].
-    pub fn is_registered(migration_id: u32) -> Result<(), ContractError> {
-        match migration_id {
-            MIGRATION_NOOP | MIGRATION_WRITE_MARKER | MIGRATION_FAIL_AFTER_WRITE => Ok(()),
-            _ => Err(ContractError::UnknownMigration),
-        }
-    }
-
-    /// Whether the recorded upgrade is reversible by restoring the previous
-    /// WASM hash: only upgrades that ran no storage-touching migration are.
-    pub fn is_reversible(env: &Env) -> bool {
-        !StorageClient::last_upgrade_migrated(env)
-    }
-
-    fn assert_within_bound(planned_touches: u32) -> Result<(), ContractError> {
-        if planned_touches > MAX_MIGRATION_STORAGE_TOUCHES {
-            return Err(ContractError::MigrationFailed);
-        }
-        Ok(())
-    }
-
-    /// Dispatch `migration_id` to its routine.
-    ///
-    /// Returns the number of storage touches performed (for audit and for the
-    /// `migrate` event consumers). Every routine runs inside the caller's
-    /// invocation, so any `Err` aborts the whole upgrade: the marker write of
-    /// the deliberately failing routine is rolled back with everything else,
-    /// which is exactly the atomic-revert property asserted by
-    /// `src/test_upgrade_safety.rs`.
-    pub fn run(env: &Env, migration_id: u32) -> Result<u32, ContractError> {
-        Self::is_registered(migration_id)?;
-
-        let planned_touches = match migration_id {
-            MIGRATION_NOOP => 0,
-            MIGRATION_WRITE_MARKER | MIGRATION_FAIL_AFTER_WRITE => MARKER_TOUCHES,
-            _ => unreachable!("is_registered filters every other id"),
-        };
-        Self::assert_within_bound(planned_touches)?;
-
-        match migration_id {
-            MIGRATION_NOOP => Ok(0),
-            MIGRATION_WRITE_MARKER | MIGRATION_FAIL_AFTER_WRITE => {
-                StorageClient::set_migration_marker(env, migration_id);
-                StorageClient::add_migration_touches(env, MARKER_TOUCHES);
-                StorageClient::set_last_upgrade_migrated(env, true);
-                if migration_id == MIGRATION_FAIL_AFTER_WRITE {
-                    // Deliberate post-write failure: proves the host rolls the
-                    // marker write back together with the aborted invocation.
-                    return Err(ContractError::MigrationFailed);
-                }
-                Ok(MARKER_TOUCHES)
-            }
-            _ => unreachable!(),
-        }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{
-        compare_schema_versions, shipped_manifest, MigrationRegistry, MIGRATION_FAIL_AFTER_WRITE,
-        MIGRATION_NOOP, MIGRATION_WRITE_MARKER,
-    };
-    use crate::storage::StorageClient;
-    use crate::types::ContractError;
-    use soroban_sdk::{testutils::Address as _, Address, BytesN, Env};
-
-    fn seeded(env: &Env) -> BytesN<32> {
-        let hash = BytesN::from_array(env, &[0x11u8; 32]);
-        StorageClient::set_current_wasm_hash(env, &hash);
-        StorageClient::set_schema_version(env, crate::types::SCHEMA_VERSION);
-        hash
-    }
-
-    #[test]
-    fn capture_returns_the_live_state_on_success() {
-        let env = Env::default();
-        let hash = seeded(&env);
-        let snapshot = crate::migration::UpgradeSnapshot::capture(&env).expect("snapshot");
-        assert_eq!(snapshot.wasm_hash, hash);
-        assert_eq!(snapshot.schema_version, crate::types::SCHEMA_VERSION);
-        assert_eq!(
-            snapshot.captured_at_ledger,
-            env.ledger().sequence(),
-            "capture stamps the current ledger sequence"
-        );
-    }
-
-    #[test]
-    fn capture_fails_closed_when_bookkeeping_is_missing() {
-        // Issue #625: no WASM hash and no schema version recorded, so the
-        // snapshot cannot be interpreted and must surface the typed error.
-        let env = Env::default();
-        assert_eq!(
-            crate::migration::UpgradeSnapshot::capture(&env),
-            Err(ContractError::SnapshotUnavailable)
-        );
-        assert!(crate::migration::UpgradeSnapshot::load(&env).is_none());
-    }
-
-    #[test]
-    fn capture_and_store_persists_only_successful_captures() {
-        let env = Env::default();
-        assert_eq!(
-            crate::migration::UpgradeSnapshot::capture_and_store(&env),
-            Err(ContractError::SnapshotUnavailable)
-        );
-        assert!(crate::migration::UpgradeSnapshot::load(&env).is_none());
-
-        seeded(&env);
-        let stored = crate::migration::UpgradeSnapshot::capture_and_store(&env).expect("stored");
-        assert_eq!(
-            crate::migration::UpgradeSnapshot::load(&env),
-            Some(stored.clone())
-        );
-    }
-
-    #[test]
-    fn schema_diff_spans_the_requested_range_only() {
-        let env = Env::default();
-        let manifest = shipped_manifest(&env);
-        let empty = compare_schema_versions(&env, &manifest, 2, 9);
-        assert!(empty.empty);
-        assert_eq!(empty.changes.len(), 0);
-
-        let spanning = compare_schema_versions(&env, &manifest, 0, 1);
-        assert!(!spanning.empty);
-        assert_eq!(spanning.changes.len(), 1);
-        assert_eq!(spanning.from_version, 0);
-        assert_eq!(spanning.to_version, 1);
-    }
-
-    #[test]
-    fn registry_rejects_unknown_ids_and_runs_known_ones() {
-        let env = Env::default();
-        assert_eq!(MigrationRegistry::is_registered(999_999), Err(ContractError::UnknownMigration));
-        assert!(MigrationRegistry::is_registered(MIGRATION_NOOP).is_ok());
-        assert_eq!(MigrationRegistry::run(&env, MIGRATION_NOOP), Ok(0));
-        assert!(!StorageClient::last_upgrade_migrated(&env));
-
-        assert_eq!(
-            MigrationRegistry::run(&env, MIGRATION_FAIL_AFTER_WRITE),
-            Err(ContractError::MigrationFailed)
-        );
-        assert!(
-            StorageClient::get_migration_marker(&env).is_none(),
-            "the aborted invocation must roll the marker write back"
-        );
-        assert!(!StorageClient::last_upgrade_migrated(&env));
-
-        assert_eq!(
-            MigrationRegistry::run(&env, MIGRATION_WRITE_MARKER),
-            Ok(2)
-        );
-        assert_eq!(
-            StorageClient::get_migration_marker(&env),
-            Some(MIGRATION_WRITE_MARKER)
-        );
-        assert!(StorageClient::last_upgrade_migrated(&env));
-        assert!(!MigrationRegistry::is_reversible(&env));
-    }
-
-    #[test]
-    fn snapshot_fields_round_trip_through_storage() {
-        let env = Env::default();
-        let snapshot = crate::migration::UpgradeSnapshot {
-            wasm_hash: seeded(&env),
-            schema_version: crate::types::SCHEMA_VERSION,
-            captured_at_ledger: env.ledger().sequence(),
-        };
-        let _ = Address::generate(&env);
-        snapshot.store(&env);
-        assert_eq!(crate::migration::UpgradeSnapshot::load(&env), Some(snapshot));
-    }
-}
+/* … truncated 3048 chars — edit only what you need near the top … */

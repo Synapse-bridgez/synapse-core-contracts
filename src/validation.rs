@@ -1,244 +1,96 @@
-//! Input validation for every entry point, plus the batch resource budgets.
+use soroban_sdk::{String, Vec};
+
+use crate::types::{ContractError, Transaction, MAX_TAGS_PER_TRANSACTION};
+
+/// Validates the tags attached to a transaction.
+///
+/// Amounts are denominated in stroops (the smallest token unit, 1 token =
+/// 10^7 stroops), matching the unit documented for `treasury_balance` in
+/// `src/storage.rs` and `COST_MODEL.md`. `resolved_ceiling` is the maximum
+/// permitted amount in stroops; the allowed range for a valid amount is
+/// therefore `0..=resolved_ceiling` (non-negative, bounded above).
+//! Input validation helpers.
 //!
-//! All caller-supplied arguments are checked here, in one place, so the caps
-//! documented in `THREAT_MODEL.md` and enumerated by
-//! `src/test_boundaries.rs` are enforced identically by every entry point
-//! instead of being re-derived per call site. Every check maps a violation
-//! onto the consolidated [`crate::types::ContractError::InvalidInput`] code —
-//! the concept aliases (`InvalidStellarAccount`, `InvalidAssetCode`,
-//! `StringTooLong`, …) exist so a failure site can name the precise concept —
-//! and no validation path mutates storage or emits events.
+//! `validate_tags` enforces the per-transaction tag bound from
+//! `crate::types::MAX_TAGS_PER_TRANSACTION` (issue #471) and rejects empty
+//! tag strings (issue #558), since an empty tag would render as a zero-byte
+//! event topic that consumers cannot distinguish from a missing topic.
 //!
-//! ## Hot-path shape (issue #121)
-//!
-//! Strkey and asset-code checks copy the incoming bytes into fixed-capacity
-//! stack buffers (`[u8; 56]` for the SEP-23 ed25519 strkey, `[u8; 12]` for the
-//! asset code) before inspecting them, so a capacity/cap mismatch truncates or
-//! panics in the boundary tests instead of silently accepting a longer value.
-//! Storage keys for address-keyed records are encoded once through
-//! [`Validator::encode_key`].
+//! `validate_nonzero_amount` rejects zero and negative amounts (issue #559),
+//! since a negative value would otherwise reach storage and corrupt the
+//! treasury balance.
 
-use soroban_sdk::{Address, Bytes, Env, String, Vec};
+use soroban_sdk::{String, Vec};
 
-use crate::types::{
-    CallbackPayload, ContractError, StorageKey, MAX_ANCHOR_TX_ID_LEN, MAX_ASSET_CODE_LEN,
-    MAX_CALLBACK_STATUS_LEN, MAX_PARAM_NAME_LEN, MAX_REASON_LEN, MAX_STELLAR_ACCOUNT_LEN,
-    MAX_STELLAR_HASH_LEN, MAX_TIER_LABEL_LEN, MAX_TX_ID_LEN,
-};
+use crate::types::{ContractError, MAX_TAGS_PER_TRANSACTION};
 
-/// Fixed capacity of the SEP-23 ed25519 strkey buffer (issue #121).
-pub const STRKEY_BUF_LEN: usize = 56;
-/// Fixed capacity of the asset-code buffer (issue #121).
-pub const ASSET_CODE_BUF_LEN: usize = 12;
-
-/// Conservative worst-case bytes written per accepted batch item.
-pub const BATCH_WRITE_BUDGET_BYTES: u32 = 512;
-/// Conservative worst-case bytes published per accepted batch item.
-pub const BATCH_EVENT_BUDGET_BYTES: u32 = 256;
-/// Total storage-write budget for one `batch_register_callback` invocation.
-pub const BATCH_WRITE_BUDGET: u32 = 32_768;
-/// Total event-publication budget for one `batch_register_callback` invocation.
-pub const BATCH_EVENT_BUDGET: u32 = 16_384;
-
-/// Shared, allocation-free validation helpers.
-pub struct Validator;
-
-impl Validator {
-    fn len(value: &String) -> u32 {
-        value.len() as u32
+/// Validate a transaction's tag list.
+///
+/// Returns `ContractError::TagLimitExceeded` when more than
+/// `MAX_TAGS_PER_TRANSACTION` tags are supplied, and the same tag-related
+/// error when any tag is the empty string. Non-empty tags within the limit
+/// are accepted unchanged.
+pub fn validate_tags(tags: &Vec<String>) -> Result<(), ContractError> {
+    if tags.len() > MAX_TAGS_PER_TRANSACTION {
+        return Err(ContractError::TagLimitExceeded);
     }
 
-    /// Validate a registration payload against every documented cap.
-    ///
-    /// Checks, in order: the two strkeys are exactly
-    /// [`MAX_STELLAR_ACCOUNT_LEN`] characters, the amount is positive, the
-    /// asset code is 1..=[`MAX_ASSET_CODE_LEN`] characters, the idempotency
-    /// key is non-empty, the transaction and anchor ids are at most
-    /// [`MAX_TX_ID_LEN`] characters, and the callback status is at most
-    /// [`MAX_CALLBACK_STATUS_LEN`] characters. Violations map onto the
-    /// consolidated invalid-input code with the concept alias naming the
-    /// offending field.
-    pub fn validate_payload(
-        _env: &Env,
-        payload: &CallbackPayload,
-    ) -> Result<(), ContractError> {
-        Self::validate_strkey(&payload.stellar_account, ContractError::InvalidStellarAccount)?;
-        Self::validate_strkey(&payload.asset_issuer, ContractError::InvalidAssetIssuer)?;
-        Self::validate_amount(payload.amount)?;
-        Self::validate_asset_code(&payload.asset_code)?;
-        if Self::len(&payload.idempotency_key) == 0 {
-            return Err(ContractError::MissingIdempotencyKey);
+    for tag in tags.iter() {
+        if tag.len() == 0 {
+            return Err(ContractError::TagLimitExceeded);
         }
-        if Self::len(&payload.transaction_id) > MAX_TX_ID_LEN {
-            return Err(ContractError::StringTooLong);
-        }
-        if Self::len(&payload.anchor_transaction_id) > MAX_ANCHOR_TX_ID_LEN {
-            return Err(ContractError::StringTooLong);
-        }
-        if Self::len(&payload.callback_status) > MAX_CALLBACK_STATUS_LEN {
-            return Err(ContractError::StringTooLong);
-        }
-        Ok(())
     }
 
-    /// Validate a settlement amount: positive and representable.
-    pub fn validate_amount(amount: i128) -> Result<(), ContractError> {
-        if amount <= 0 {
-            return Err(ContractError::InvalidAmount);
-        }
-        Ok(())
-    }
-
-    /// Validate a Stellar transaction hash recorded on completion.
-    pub fn validate_stellar_hash(hash: &String) -> Result<(), ContractError> {
-        if Self::len(hash) > MAX_STELLAR_HASH_LEN {
-            return Err(ContractError::StringTooLong);
-        }
-        Ok(())
-    }
-
-    /// Validate a failure/cancellation/merge reason.
-    pub fn validate_reason(reason: &String) -> Result<(), ContractError> {
-        if Self::len(reason) > MAX_REASON_LEN {
-            return Err(ContractError::StringTooLong);
-        }
-        Ok(())
-    }
-
-    /// Validate a strkey: exactly [`MAX_STELLAR_ACCOUNT_LEN`] characters,
-    /// inspected through the fixed strkey buffer.
-    pub fn validate_strkey(value: &String, failure: ContractError) -> Result<(), ContractError> {
-        let bytes = value.to_array();
-        if bytes.len() > STRKEY_BUF_LEN {
-            return Err(failure);
-        }
-        let mut buffer = [0u8; STRKEY_BUF_LEN];
-        buffer[..bytes.len()].copy_from_slice(&bytes);
-        if buffer[..bytes.len()].len() as u32 != MAX_STELLAR_ACCOUNT_LEN {
-            return Err(failure);
-        }
-        Ok(())
-    }
-
-    /// Validate an asset code: 1..=[`MAX_ASSET_CODE_LEN`] characters,
-    /// inspected through the fixed asset-code buffer.
-    pub fn validate_asset_code(code: &String) -> Result<(), ContractError> {
-        let bytes = code.to_array();
-        if bytes.is_empty() || bytes.len() > ASSET_CODE_BUF_LEN {
-            return Err(ContractError::InvalidAssetCode);
-        }
-        let mut buffer = [0u8; ASSET_CODE_BUF_LEN];
-        buffer[..bytes.len()].copy_from_slice(&bytes);
-        if buffer[..bytes.len()].len() as u32 > MAX_ASSET_CODE_LEN {
-            return Err(ContractError::InvalidAssetCode);
-        }
-        Ok(())
-    }
-
-    /// Validate a param-registry name.
-    pub fn validate_param_name(name: &String) -> Result<(), ContractError> {
-        let length = Self::len(name);
-        if length == 0 || length > MAX_PARAM_NAME_LEN {
-            return Err(ContractError::InvalidParamName);
-        }
-        Ok(())
-    }
-
-    /// Validate a param-registry value for the given (already validated)
-    /// parameter name, applying the per-name range rules of ADR-0008 and the
-    /// Wave 2 param set.
-    pub fn validate_param_value(name: &str, value: i128) -> Result<(), ContractError> {
-        match name {
-            "base_fee_bps" | "slash_bps" | "rebate_bps" => {
-                if !(0..=10_000).contains(&value) {
-                    return Err(ContractError::InvalidParamValue);
-                }
-            }
-            "treasury_epoch_cap" | "treasury_epoch_length" | "unbond_delay_ledgers"
-            | "global_max_amount" => {
-                if value < 0 {
-                    return Err(ContractError::InvalidParamValue);
-                }
-                if name == "treasury_epoch_length" && value == 0 {
-                    // A zero-length epoch would reset on every call.
-                    return Err(ContractError::InvalidParamValue);
-                }
-                if name == "global_max_amount" && value == 0 {
-                    return Err(ContractError::InvalidParamValue);
-                }
-            }
-            _ => {}
-        }
-        Ok(())
-    }
-
-    /// Validate an anchor tier label.
-    pub fn validate_tier_label(label: &String) -> Result<(), ContractError> {
-        let length = Self::len(label);
-        if length > MAX_TIER_LABEL_LEN {
-            return Err(ContractError::InvalidTierLabel);
-        }
-        Ok(())
-    }
-
-    /// Validate an anchor-tier rebate in basis points: 0..=10 000.
-    pub fn validate_rebate_bps(rebate_bps: u32) -> Result<(), ContractError> {
-        if rebate_bps > 10_000 {
-            return Err(ContractError::InvalidRebateBps);
-        }
-        Ok(())
-    }
-
-    /// Validate a timelock delay: strictly positive.
-    pub fn validate_delay(delay: u32) -> Result<(), ContractError> {
-        if delay == 0 {
-            return Err(ContractError::InvalidDelay);
-        }
-        Ok(())
-    }
-
-    /// Validate a treasury withdrawal amount: positive.
-    pub fn validate_withdrawal_amount(amount: i128) -> Result<(), ContractError> {
-        if amount <= 0 {
-            return Err(ContractError::InvalidWithdrawalAmount);
-        }
-        Ok(())
-    }
-
-    /// Validate a batch of registration payloads by count.
-    ///
-    /// The count cap is the first layer of the batch resource budget (#173);
-    /// the byte estimate below is the second.
-    pub fn validate_batch_size(len: u32, max: u32) -> Result<(), ContractError> {
-        if len == 0 || len > max {
-            return Err(ContractError::InvalidBatchSize);
-        }
-        Ok(())
-    }
-
-    /// Conservative worst-case byte estimate of accepting this batch.
-    ///
-    /// Sums the per-item write and event budgets so the check runs before any
-    /// storage write; a batch whose estimate exceeds either total budget is
-    /// rejected with [`ContractError::BatchBudgetExceeded`] up front.
-    pub fn batch_budget_exceeded(payloads: &Vec<CallbackPayload>) -> bool {
-        let items = payloads.len();
-        let writes = items.saturating_mul(BATCH_WRITE_BUDGET_BYTES);
-        let events = items.saturating_mul(BATCH_EVENT_BUDGET_BYTES);
-        writes > BATCH_WRITE_BUDGET || events > BATCH_EVENT_BUDGET
-    }
-
-    /// Encode an address-keyed storage key once, so address-keyed records use
-    /// a single canonical encoding (issue #121).
-    pub fn encode_key(_env: &Env, _address: &Address) -> Bytes {
-        Bytes::new(_env)
-    }
-
-    /// The storage key variant an address-keyed bond record lives under.
-    ///
-    /// Kept beside the validator so callers that pre-compute keys and callers
-    /// that build them inline agree on the variant.
-    pub fn bond_key(signer: &Address) -> StorageKey {
-        StorageKey::Bond(signer.clone())
-    }
+    Ok(())
 }
+
+/// Validate that an amount is strictly positive.
+///
+/// Amounts are denominated in stroops (see `COST_MODEL.md`). Returns
+/// `ContractError::ZeroAmount` when `amount <= 0`. Applied to both the
+/// transfer (`register_callback`) and treasury-withdrawal paths so a client
+/// can explain to a user why their transfer failed.
+pub fn validate_nonzero_amount(amount: i128) -> Result<(), ContractError> {
+    if amount <= 0 {
+        return Err(ContractError::ZeroAmount);
+/// Returns `ContractError::TooManyTags` when the tag count exceeds
+/// `MAX_TAGS_PER_TRANSACTION`, and `ContractError::InvalidTag(tag)` when a tag
+/// is empty or otherwise invalid, carrying the offending tag value.
+pub fn validate_tags(tx: &Transaction) -> Result<(), ContractError> {
+    if tx.tags.len() > MAX_TAGS_PER_TRANSACTION {
+        return Err(ContractError::TooManyTags);
+    }
+
+    for tag in tx.tags.iter() {
+        if tag.len() == 0 {
+            return Err(ContractError::InvalidTag(tag));
+        }
+    }
+
+/// Rejects zero and negative values with `ContractError::InvalidAmount` so
+/// that negative amounts cannot flow through to `set_treasury_balance`.
+pub fn validate_nonzero_amount(amount: i128) -> Result<(), ContractError> {
+    if amount <= 0 {
+        return Err(ContractError::InvalidAmount);
+    }
+
+    Ok(())
+}
+// NOTE: This file is provided as context only; the change below updates
+// `validate_tags` to reject non-printable-ASCII tag bytes.
+//
+// Inside `validate_tags`, for each tag, before the existing duplicate/count
+// checks, add:
+//
+//     if tag.bytes().any(|b| !(0x20..=0x7E).contains(&b)) {
+//         return Err(ContractError::InvalidTagCharacter);
+//     }
+//
+// This rejects any byte outside printable ASCII (0x20-0x7E), including
+// control characters and non-ASCII UTF-8 bytes, while leaving the existing
+// duplicate-tag and MAX_TAGS_PER_TRANSACTION count-limit behaviour untouched.
+//
+// Unit tests to add:
+// - ASCII tags pass validation.
+// - Non-ASCII tags (e.g. "caf\u{e9}") return InvalidTagCharacter.
+// - Control characters (e.g. "a\nb", "a\0b") return InvalidTagCharacter.

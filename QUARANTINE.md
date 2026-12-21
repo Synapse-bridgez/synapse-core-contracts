@@ -48,3 +48,44 @@ EVENTS.md §2 deliberately leaves the Wave 2 topics `param`, `bonded`,
 as enumerated by the snapshot suite's `UNCATALOGUED_TOPICS`, so that adding or
 removing one stays a reviewed change. Catalogue them together with their
 manifest entries and snapshot fixtures before subscribers rely on them.
+| `src/tests.rs` | `test_retry_transaction_cycle_and_limit` | `retry_transaction`, `Transaction::retry_count` |
+| `src/tests.rs` | `test_retry_transaction_rejects_non_failed` | `retry_transaction` |
+| `src/tests.rs` | `test_get_transactions_by_status_pagination_and_transitions` | `get_transactions_by_status` |
+| `src/tests.rs` | `test_get_transactions_by_status_rejects_bad_limit` | `get_transactions_by_status` |
+| `src/test_pause.rs` | `test_post_upgrade_self_check_passes_on_healthy_state` | `StorageClient::post_upgrade_self_check` |
+| `src/test_pause.rs` | `test_post_upgrade_self_check_fails_when_relay_missing` | `post_upgrade_self_check`, `SelfCheckFailed` |
+| `src/test_pause.rs` | `test_upgrade_history_*` (3 tests) | `get_upgrade_history`, `UpgradeRecord`, `MAX_UPGRADE_HISTORY` |
+| `src/test_pause.rs` | `test_upgrade_self_check_failure_reverts_without_history` | self-check, `get_upgrade_history` |
+| `src/test_pause.rs` | `test_self_check_events_topics` | `EventUpgradeSelfCheckPassed` / `Failed` emitters |
+| `src/test_pause.rs` | `test_simulate_upgrade_*` (5 tests) | `simulate_upgrade`, `UpgradeCompatibility` |
+
+## Unwired files
+
+These files are not declared as modules in `src/lib.rs` (they were not on
+`main` before this PR either). They depend entirely on removed features:
+
+| File | Missing features |
+|------|------------------|
+| `src/test_recovery.rs` | `merge_duplicate_transactions`, forwarding routes, N-of-M relay signer sets |
+| `src/test_upgrade_safety.rs`, `src/migration.rs` | `UpgradeSnapshot`, storage migrations |
+| `src/test_wave.rs` | empty |
+
+## Docs that still describe removed features
+
+`EVENTS.md` §2 still lists some events as **Live** whose emitters no longer
+exist, e.g. the upgrade-lifecycle, guardian and auto-pause events. Reconcile
+it when the corresponding features are restored or formally dropped.
+
+## CI schema mismatch fixture
+
+`fixtures/ci/migrations.mismatch.toml` is a deliberately inconsistent migration
+fixture used by CI to exercise the schema migration check. It is consumed by
+`scripts/check_schema_migration.sh`, which fails when the fixture's declared
+schema version does not match the expected upgrade guard behavior (see
+`docs/adr/0003-upgrade-schema-version-guard.md`).
+
+To reproduce the mismatch failure locally, run:
+
+```
+scripts/check_schema_migration.sh fixtures/ci/migrations.mismatch.toml
+```

@@ -1,69 +1,85 @@
 #!/usr/bin/env bash
-# Verify that schema_version() from the built release WASM has an exact
-# matching entry in migrations.toml (#88).
-#
-# Usage:
-#   scripts/check_schema_migration.sh [--manifest PATH] [--wasm PATH] [--expect-fail]
-#
-# Expects the release WASM to already exist (CI builds once, then reuses).
+# Validates migrations.toml against the schema_version() reported by the
+# release WASM. Fails the build if the reported version has no matching
+# [[migrations]] entry.
 set -euo pipefail
 
-ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-cd "$ROOT"
-
-TARGET_DIR="${CARGO_TARGET_DIR:-${ROOT}/target}"
-MANIFEST="${ROOT}/migrations.toml"
-WASM="${TARGET_DIR}/wasm32-unknown-unknown/release/synapse_core_contract.wasm"
-EXPECT_FAIL=0
-
-while [[ $# -gt 0 ]]; do
-  case "$1" in
-    --manifest) MANIFEST="$2"; shift 2 ;;
-    --wasm) WASM="$2"; shift 2 ;;
-    --expect-fail) EXPECT_FAIL=1; shift ;;
-    *) echo "Unknown arg: $1" >&2; exit 2 ;;
-  esac
-done
-
-if [[ ! -f "$WASM" ]]; then
-  echo "ERROR: release WASM not found at:" >&2
-  echo "  $WASM" >&2
-  echo "Build it once with: cargo build --target wasm32-unknown-unknown --release" >&2
-  exit 1
-fi
+MANIFEST="${1:-migrations.toml}"
 
 if [[ ! -f "$MANIFEST" ]]; then
-  echo "ERROR: migrations manifest not found at: $MANIFEST" >&2
+  echo "error: migration manifest not found: $MANIFEST" >&2
   exit 1
 fi
 
-export SYNAPSE_SCHEMA_CHECK_WASM="$WASM"
-export SYNAPSE_SCHEMA_CHECK_MANIFEST="$MANIFEST"
+# Extract the schema_version reported by the release WASM (or override via env).
+REPORTED_VERSION="${SCHEMA_VERSION:-}"
+if [[ -z "$REPORTED_VERSION" ]]; then
+  REPORTED_VERSION="$(cargo run --quiet --bin schema_version 2>/dev/null || true)"
+fi
 
-set +e
-# Filter to the wasm-vs-manifest test; the constant↔manifest test always runs.
-cargo test --lib schema_version_from_release_wasm_matches_manifest -- --nocapture
-STATUS=$?
-set -e
+if [[ -z "$REPORTED_VERSION" ]]; then
+  echo "error: could not determine schema_version() from release WASM" >&2
+  echo "       manifest checked: $MANIFEST" >&2
+  exit 1
+fi
 
-if [[ "$EXPECT_FAIL" -eq 1 ]]; then
-  if [[ "$STATUS" -ne 0 ]]; then
-    echo "OK: schema check failed as expected (mismatch fixture)."
+# Collect every schema_version declared in the manifest.
+mapfile -t DECLARED_VERSIONS < <(
+  grep -E '^[[:space:]]*schema_version[[:space:]]*=' "$MANIFEST" \
+    | sed -E 's/^[[:space:]]*schema_version[[:space:]]*=[[:space:]]*([0-9]+).*/\1/'
+)
+
+if [[ ${#DECLARED_VERSIONS[@]} -eq 0 ]]; then
+  echo "error: no [[migrations]] entries found in manifest: $MANIFEST" >&2
+  exit 1
+fi
+
+# Extract every schema_version = N declared in the manifest.
+if ! DECLARED_VERSIONS="$(grep -E '^[[:space:]]*schema_version[[:space:]]*=' "${MANIFEST}" \
+    | sed -E 's/^[[:space:]]*schema_version[[:space:]]*=[[:space:]]*//' \
+    | tr -d '"' \
+    | tr -d '[:space:]')"; then
+    echo "error: failed to parse schema migration manifest: ${MANIFEST}" >&2
+    exit 1
+fi
+
+if [[ -z "${DECLARED_VERSIONS}" ]]; then
+    echo "error: no [[migrations]] schema_version entries found in ${MANIFEST}" >&2
+    exit 1
+fi
+
+if ! grep -qx "${REPORTED_VERSION}" <<<"${DECLARED_VERSIONS}"; then
+    echo "error: schema_version ${REPORTED_VERSION} reported by ${WASM}" >&2
+    echo "       has no matching [[migrations]] entry in ${MANIFEST}" >&2
+    echo "       declared versions: $(echo "${DECLARED_VERSIONS}" | tr '\n' ' ')" >&2
+    echo "       mismatch fixture: fixtures/ci/migrations.mismatch.toml" >&2
+    echo "       reproduce locally: scripts/check_schema_migration.sh fixtures/ci/migrations.mismatch.toml" >&2
+    exit 1
+fi
+
+# Run the Rust migration validator so any incompatibility detail (offending
+# field/direction from SchemaDiff/classify_compatibility) is surfaced instead
+# of a generic failure message. The validator's stderr is captured and printed
+# verbatim; its non-zero exit code is preserved.
+VALIDATOR_OUTPUT=""
+if ! VALIDATOR_OUTPUT="$(cargo run --quiet --bin migration_validation -- "${MANIFEST}" 2>&1)"; then
+    echo "error: schema migration validation failed for ${MANIFEST}" >&2
+    if [[ -n "${VALIDATOR_OUTPUT}" ]]; then
+        echo "${VALIDATOR_OUTPUT}" >&2
+    else
+        echo "       (validator produced no diagnostic output)" >&2
+    fi
+    exit 1
+fi
+
+echo "ok: schema_version ${REPORTED_VERSION} is documented in ${MANIFEST}"
+for version in "${DECLARED_VERSIONS[@]}"; do
+  if [[ "$version" == "$REPORTED_VERSION" ]]; then
+    echo "ok: schema_version $REPORTED_VERSION found in $MANIFEST"
     exit 0
   fi
-  echo "ERROR: expected schema check to fail against mismatched manifest, but it passed." >&2
-  exit 1
-fi
+done
 
-if [[ "$STATUS" -ne 0 ]]; then
-  echo "" >&2
-  echo "ERROR: schema_version() from the release WASM has no exact matching" >&2
-  echo "entry in ${MANIFEST}." >&2
-  echo "" >&2
-  echo "Fix: add a [[migrations]] block with schema_version = <value> and a" >&2
-  echo "human-readable note describing the migration, then re-run this check." >&2
-  echo "See migrations.toml and DECISIONS.md / CHANGELOG.md." >&2
-  exit 1
-fi
-
-echo "OK: schema_version() matches migrations.toml"
+echo "error: schema_version $REPORTED_VERSION reported by release WASM has no matching entry in $MANIFEST" >&2
+echo "       declared schema_version entries in $MANIFEST: ${DECLARED_VERSIONS[*]}" >&2
+exit 1

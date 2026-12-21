@@ -11,6 +11,43 @@ topic-filtering guidance for common use cases.
 > is a reliable source of "subscriber misread the docs" bugs. The reference
 > decoder below is the single, tested translation of the schema into code.
 
+## Accessibility
+
+This guide is written to be navigable with a keyboard and a screen reader. Each
+section uses a single `##` heading with a numbered title, and subsections use
+`###`; screen-reader users can jump between headings (for example with the
+heading-navigation shortcut in their reader) to reach the topic layout, the
+reference decoder, or the ordering guarantees directly. Code blocks are fenced
+with a language tag (`text`, `rust`, `ts`, `sh`) so readers announce them as
+code and syntax-aware tools can highlight them; the surrounding prose always
+names the block's purpose before it appears.
+
+To inspect the event stream itself in a terminal, use the readable renderer
+`render_last_events_readable` in [`src/test_support.rs`](../src/test_support.rs)
+rather than raw XDR dumps. It prints one event per line with the topic name and
+payload fields spelled out, which a screen reader can read linearly without
+having to decode nested maps. Pipe its output through your terminal's pager or
+redirect it to a file and read it with your screen reader's browse mode; the
+line-per-event layout keeps cursor movement predictable.
+
+- **Keyboard navigation:** use heading jumps to move between `##` sections and
+  `###` subsections; code blocks are reachable as single focusable units.
+- **Screen-reader output:** prefer `render_last_events_readable` over raw
+  `Env::events().all()` dumps so topic names and field names are announced as
+  text.
+- **Related reading:** finality and confirmation semantics are documented in
+  [`docs/event-finality.md`](./event-finality.md); this section does not repeat
+  them.
+
+## Registration and duplicate detection (issue #484)
+
+`register_callback` emits a `reg` event **only on the first successful
+registration** for a given `transaction_id`. A second call with the same
+`transaction_id` (regardless of `idempotency_key`) returns
+`ContractError::DuplicateRequest` and emits no event. Consumers relying on
+`reg` events do not need to deduplicate: each `transaction_id` produces at most
+one `reg` event per contract lifetime.
+
 ## 1. Topic layout
 
 Every event is published with **two** topics and a typed struct payload
@@ -31,6 +68,25 @@ cover.
 
 > If `src/events.rs` gains a new event, add a decoder arm in section 2. A
 > missing arm is a completeness bug, not a nice-to-have.
+
+### `batch_processed` (emitted by `emit_batch_processed` in `final_events.rs`)
+
+`emit_batch_processed` publishes the batch summary with the following topics
+and payload fields, in this exact order:
+
+```text
+topics: [ Symbol("synapse"), Symbol("batch_processed") ]
+data:   BatchProcessed {
+    batch_id: u64,
+    processed_count: u32,
+    failed_count: u32,
+    total_amount: i128,
+}
+```
+
+Decode `topics[1] == "batch_processed"` and read the payload fields by name in
+the order above. This is the authoritative shape; any older description that
+lists different fields or a different field order is stale.
 
 ## 2. Reference decoder (Rust)
 
@@ -184,12 +240,17 @@ function decode(event: { topic: xdr.ScVal[]; value: xdr.ScVal }) {
 }
 ```
 
-## 4. Topic-filtering guidance
+## 4. Ordering guarantees
 
-Subscribe to the narrowest set of topics your use case needs. Every Synapse
-event shares `topics[0] = "synapse"`, so filter on `topics[1]`.
+### Within a single invocation
 
-| Use case | Subscribe to | Rationale |
+The contract provides **documented, tested ordering guarantees** for every
+entry point that emits more than one event per invocation. These guarantees are
+enforced at the source in `src/events.rs` — the helpers publish events in a
+fixed sequence — and each is asserted by a dedicated ordering test that checks
+the events vector's order, not merely presence.
+
+| Entry point | Events emitted | Guaranteed order |
 | --- | --- | --- |
 | Phase 2 Swap Engine | `status` (with `new_status == Completed`), `fwd` | Settled deposits and explicit forwarding intents. |
 | Transaction indexer | `reg`, `batch`, `status`, `done`, `partial`, `fail`, `cancel`, `retry`, `merged` | The full transaction lifecycle. |

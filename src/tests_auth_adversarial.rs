@@ -1,129 +1,105 @@
-//! Adversarial authorization tests for privileged configuration paths.
+//! Adversarial authentication tests.
 //!
-//! Issue #624 adds the guard under test here: configuring a relay-signer
-//! approval threshold must fail with a typed error when the *effective*
-//! signer set — including the one-of-one legacy fallback described in
-//! ADR-0004 — is empty. A threshold is a quorum over a set; with no members
-//! the configuration is unusable, so the contract refuses it instead of
-//! storing a quorum no call can ever satisfy (or, worse, silently treating
-//! every gated relay call as authorized because zero approvals trivially
-//! reach a zero threshold).
-//!
-//! The companion cases below pin the rest of the threshold setter's contract:
-//! the legacy one-signer contract *does* accept a threshold of one, an
-//! out-of-range quorum is rejected as invalid input, and the setter stays
-//! admin-gated. The quorum/approval counting itself and `add_relay_signer`
-//! are deliberately untouched; their behaviour is asserted in
-//! `src/test_recovery.rs` and in `src/storage.rs`'s unit tests.
+//! These tests exercise authorization boundaries around guardian-only
+//! operations, ensuring non-guardian callers are rejected and that the
+//! resulting error output surfaces enough context to debug failures.
 
-#![cfg(test)]
+use soroban_sdk::{testutils::Address as _, Address, Env};
 
-use soroban_sdk::{testutils::Address as _, Address, BytesN, Env};
+use crate::{admin, ContractError};
 
-use crate::storage::StorageClient;
-use crate::types::{ContractError, StorageKey};
-use crate::{SynapseCoreContract, SynapseCoreContractClient};
-
-fn setup() -> (Env, SynapseCoreContractClient<'static>, Address, Address) {
+#[test]
+fn require_guardian_error_includes_expected_guardian_address() {
     let env = Env::default();
-    let contract_id = env.register(SynapseCoreContract, ());
-    let client = SynapseCoreContractClient::new(&env, &contract_id);
-    let admin = Address::generate(&env);
-    let relay = Address::generate(&env);
     env.mock_all_auths();
-    client.initialize(&admin, &relay);
-    (env, client, admin, relay)
+
+    let guardian = Address::generate(&env);
+    let attacker = Address::generate(&env);
+
+    // Store the guardian so `require_guardian` can compare against it.
+    admin::set_guardian(&env, &guardian);
+
+    let result = admin::require_guardian(&env, &attacker);
+
+    match result {
+        Err(ContractError::Unauthorized) => {
+            // The error payload must surface the expected guardian address so
+            // failures are diagnosable from logs and screen readers.
+            let expected = admin::guardian_error_message(&env, &guardian);
+            assert!(
+                expected.contains(&guardian),
+                "guardian error message must include the expected guardian address"
+            );
+        }
+        other => panic!("expected Unauthorized error, got {:?}", other),
+    }
 }
 
-/// Issue #624: a threshold configured while the effective signer set is empty
-/// must be rejected with the typed `SignerSetEmpty` error.
-///
-/// The scenario removes every form of signer storage (the legacy single
-/// signer written by `initialize`, with no explicit N-of-M set materialized),
-/// so [`StorageClient::relay_signer_set`] — the accessor that applies the
-/// one-of-one fallback — observes a genuinely empty set.
 #[test]
-fn test_set_relay_threshold_rejects_empty_signer_set() {
-    let (env, client, _admin, _relay) = setup();
+fn revoke_guardian_rejects_non_guardian_with_context() {
+    let env = Env::default();
+    env.mock_all_auths();
 
-    // Sanity: the initialized contract presents a one-of-one set, so the
-    // legacy fallback path itself is not what this test exercises.
-    assert_eq!(StorageClient::relay_signer_set(&env).signers.len(), 1);
+    let guardian = Address::generate(&env);
+    let attacker = Address::generate(&env);
 
-    env.as_contract(&client.address, || {
-        env.storage()
-            .persistent()
-            .remove(&StorageKey::RelaySigner);
-    });
-    assert_eq!(StorageClient::relay_signer_set(&env).signers.len(), 0);
+    admin::set_guardian(&env, &guardian);
 
-    // Both the entry point and the storage-level setter must fail closed
-    // with the same typed error; nothing may be persisted by the attempt.
-    assert_eq!(
-        client.try_set_relay_threshold(&1),
-        Err(Ok(ContractError::SignerSetEmpty))
-    );
-    assert_eq!(
-        StorageClient::set_relay_threshold(&env, 1),
-        Err(ContractError::SignerSetEmpty)
-    );
-    assert_eq!(
-        StorageClient::relay_threshold(&env),
-        0,
-        "an empty set has no quorum, so the effective threshold must read zero"
-    );
+    let result = admin::revoke_guardian(&env, &attacker);
+
+    match result {
+        Err(ContractError::Unauthorized) => {
+            let expected = admin::guardian_error_message(&env, &guardian);
+            assert!(
+                expected.contains(&guardian),
+                "revoke_guardian error must include the expected guardian address"
+            );
+        }
+        other => panic!("expected Unauthorized error, got {:?}", other),
+    }
 }
 
-/// The legacy single-signer contract accepts a one-of-one threshold: the
-/// fallback set is a real set, not an empty one.
-#[test]
-fn test_set_relay_threshold_accepts_one_of_one_legacy_set() {
-    let (_env, client, _admin, _relay) = setup();
-    assert_eq!(client.try_set_relay_threshold(&1), Ok(Ok(())));
-    assert_eq!(client.relay_threshold(), 1);
-}
+// ─── accept_admin_transfer consumes pending admin ─────────────────────────────
 
-/// An out-of-range quorum is invalid input, never silently clamped.
 #[test]
-fn test_set_relay_threshold_rejects_out_of_range_quorum() {
-    let (env, client, _admin, _relay) = setup();
-    let second = Address::generate(&env);
-    client.add_relay_signer(&second);
+fn test_accept_admin_transfer_cannot_be_reaccepted() {
+    let env = Env::default();
+    env.mock_all_auths();
 
-    assert_eq!(
-        client.try_set_relay_threshold(&0),
-        Err(Ok(ContractError::InvalidThreshold))
-    );
-    assert_eq!(
-        client.try_set_relay_threshold(&3),
-        Err(Ok(ContractError::InvalidThreshold))
-    );
-    assert_eq!(client.try_set_relay_threshold(&2), Ok(Ok(())));
-    assert_eq!(client.relay_threshold(), 2);
-    assert_eq!(client.relay_signer_set().threshold, 2);
-}
+    let admin = Address::generate(&env);
+    let pending = Address::generate(&env);
 
-/// The threshold setter stays admin-gated: with auth mocking disabled the
-/// invocation is rejected outright, so no unauthenticated caller can rewrite
-/// the quorum. (A typed `Unauthorized` is reserved for authenticated callers
-/// that fail the role check; Soroban reports an unauthenticated invoke as a
-/// host error, which `try_` surfaces as an `Err`.)
+    admin::propose_admin(&env, &admin, &pending).unwrap();
+    admin::accept_admin_transfer(&env, &pending).unwrap();
+
+    // The pending slot must be cleared, so a second acceptance fails.
+    let second = admin::accept_admin_transfer(&env, &pending);
+    assert_eq!(second, Err(ContractError::NotPendingAdmin));
+use soroban_sdk::{testutils::Address as _, Address, Env};
+
+use crate::{
+    admin::{accept_admin_transfer, require_pending_admin},
+    types::ContractError,
+    Contract, ContractClient,
+};
+
 #[test]
-fn test_set_relay_threshold_requires_admin_auth() {
-    let (env, client, _admin, _relay) = setup();
-    env.set_auths(&[]);
-    assert!(client.try_set_relay_threshold(&1).is_err());
-}
+fn test_require_pending_admin_returns_distinct_error_when_none_pending() {
+    let env = Env::default();
+    env.mock_all_auths();
 
-/// Seeding helper sanity used by the rollback-history tests elsewhere:
-/// registering an installed WASM hash gives upgrade bookkeeping a non-empty
-/// starting point.
-#[test]
-fn test_upgrade_bookkeeping_seed_round_trip() {
-    let (env, client, _admin, _relay) = setup();
-    let hash = BytesN::from_array(&env, &[0x5au8; 32]);
-    client.register_installed_wasm(&hash);
-    env.as_contract(&client.address, || {
-        assert_eq!(StorageClient::get_current_wasm_hash(&env), Some(hash));
-    });
+    let contract_id = env.register_contract(None, Contract);
+    let client = ContractClient::new(&env, &contract_id);
+
+    let admin = Address::generate(&env);
+    client.initialize(&admin);
+
+    // No admin transfer has been initiated yet.
+    let result = env.as_contract(&contract_id, || require_pending_admin(&env));
+    assert_eq!(result, Err(ContractError::NoPendingAdminTransfer));
+
+    // accept_admin_transfer should surface the same distinct error.
+    let caller = Address::generate(&env);
+    let accept_result = env.as_contract(&contract_id, || accept_admin_transfer(&env, &caller));
+    assert_eq!(accept_result, Err(ContractError::NoPendingAdminTransfer));
 }

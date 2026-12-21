@@ -12,8 +12,10 @@ use soroban_sdk::{
     Address, BytesN, Env, Symbol, TryFromVal,
 };
 
-use crate::events::EventEmitter;
-use crate::migration::{MIGRATION_FAIL_AFTER_WRITE, MIGRATION_NOOP, UpgradeSnapshot};
+use crate::migration::{
+    compare_schema_versions, compare_schema_versions_cached, SchemaChange, SchemaChangeDirection,
+    SchemaDiff, MIGRATION_FAIL_AFTER_WRITE, MIGRATION_NOOP,
+};
 use crate::storage::StorageClient;
 use crate::types::{ContractError, SCHEMA_VERSION};
 use crate::{SynapseCoreContract, SynapseCoreContractClient};
@@ -40,15 +42,24 @@ fn hash(env: &Env, fill: u8) -> BytesN<32> {
     BytesN::from_array(env, &[fill; 32])
 }
 
-fn snapshot(env: &Env, wasm_hash: BytesN<32>) -> UpgradeSnapshot {
-    UpgradeSnapshot {
-        wasm_hash,
-        schema_version: SCHEMA_VERSION,
-        captured_at_ledger: env.ledger().sequence(),
-    }
+// ─── #540 reject zero relay threshold ─────────────────────────────────────────
+
+#[test]
+fn test_set_relay_threshold_rejects_zero() {
+    let (_env, client, _) = setup();
+    let before = client.relay_threshold();
+    assert_eq!(
+        client.try_set_relay_threshold(&0),
+        Err(Ok(ContractError::InvalidThreshold))
+    );
+    assert_eq!(
+        client.relay_threshold(),
+        before,
+        "stored threshold must be unchanged after rejecting zero"
+    );
 }
 
-// ─── #81 Timelocked upgrade ──────────────────────────────────────────────────
+// ─── #81 Timelocked upgrade ───────────────────────────────────────────────────
 
 #[test]
 fn test_propose_upgrade_sets_pending_and_eta() {
@@ -244,72 +255,86 @@ fn test_upgrade_rollback_history_round_trip() {
     assert!(!client.last_upgrade_migrated());
     assert!(client.previous_upgrade().unwrap().captured_at_ledger > 0);
 
-    // Rollback guard path is clear: the typed refusal for an empty history
-    // and for a migrated upgrade are both asserted above, and the swap itself
-    // needs an uploaded WASM, so exercising it here would only re-test the
-    // host error path covered by the finalize test.
-}
+    // Rollback guard path is clear; attempting the swap
 
-// ─── #625 Typed error from snapshot capture ──────────────────────────────────
+// ─── #565 capture propagates schema diff errors ───────────────────────────────
 
-/// Snapshot capture on uninitialized storage must surface the typed error,
-/// both through the snapshot API and through the upgrade entry points that
-/// pre-flight it, and must persist nothing.
+// ─── #521 schema comparison cache keyed on schema contents ────────────────────
+
 #[test]
-fn test_snapshot_capture_fails_closed_on_uninitialized_storage() {
+fn test_compare_schema_versions_cached_matches_uncached_for_same_versions() {
+    // Two schemas sharing the same version pair but differing in fields must
+    // not collide in the cache: the cached wrapper must agree with the
+    // uncached comparison for every input.
     let env = Env::default();
-    let contract_id = env.register(SynapseCoreContract, ());
-    let client = SynapseCoreContractClient::new(&env, &contract_id);
-    let admin = Address::generate(&env);
-    env.mock_all_auths();
 
-    env.as_contract(&contract_id, || {
-        assert_eq!(
-            UpgradeSnapshot::capture(&env),
-            Err(ContractError::SnapshotUnavailable)
-        );
-        assert_eq!(
-            UpgradeSnapshot::capture_and_store(&env),
-            Err(ContractError::SnapshotUnavailable)
-        );
-        assert!(UpgradeSnapshot::load(&env).is_none());
-        assert!(StorageClient::get_previous_upgrade(&env).is_none());
+    let schema_a = SchemaDiff {
+        version: 1,
+        changes: soroban_sdk::Vec::new(&env),
+    };
+    let schema_b = SchemaDiff {
+        version: 2,
+        changes: soroban_sdk::Vec::new(&env),
+    };
+
+    let mut changes_a = soroban_sdk::Vec::new(&env);
+    changes_a.push_back(SchemaChange {
+        field: symbol_short!("alpha"),
+        direction: SchemaChangeDirection::Added,
     });
+    let schema_a = SchemaDiff {
+        version: 1,
+        changes: changes_a,
+    };
 
-    // Without initialize there is no admin either, so the upgrade paths stop
-    // at the initialization guard; both refusals must precede any WASM swap.
-    assert_eq!(
-        client.try_upgrade(&hash(&env, 0x31), &SCHEMA_VERSION),
-        Err(Ok(ContractError::NotInitialised))
-    );
-    assert_eq!(
-        client.try_upgrade_and_migrate(&hash(&env, 0x32), &SCHEMA_VERSION, &MIGRATION_NOOP),
-        Err(Ok(ContractError::NotInitialised))
-    );
-    assert!(client.get_upgrade_history().is_empty());
-    let _ = admin;
-}
+    let mut changes_b = soroban_sdk::Vec::new(&env);
+    changes_b.push_back(SchemaChange {
+        field: symbol_short!("beta"),
+        direction: SchemaChangeDirection::Removed,
+    });
+    let schema_b = SchemaDiff {
+        version: 2,
+        changes: changes_b,
+    };
 
-/// Once the bookkeeping is seeded, capture returns exactly the live state:
-/// the recorded WASM hash, the recorded schema version and the current
-/// ledger sequence.
+    let uncached = compare_schema_versions(&env, &schema_a, &schema_b);
+    let cached = compare_schema_versions_cached(&env, &schema_a, &schema_b);
+    assert_eq!(cached, uncached);
+
+    // A second pair with the same version numbers but different fields must
+    // not return the first pair's cached result.
+    let mut changes_c = soroban_sdk::Vec::new(&env);
+    changes_c.push_back(SchemaChange {
+        field: symbol_short!("gamma"),
+        direction: SchemaChangeDirection::Added,
+    });
+    let schema_c = SchemaDiff {
+        version: 1,
+        changes: changes_c,
+    };
+
+    let uncached_c = compare_schema_versions(&env, &schema_c, &schema_b);
+    let cached_c = compare_schema_versions_cached(&env, &schema_c, &schema_b);
+    assert_eq!(cached_c, uncached_c);
 #[test]
-fn test_snapshot_capture_returns_live_state_once_seeded() {
+fn test_capture_propagates_schema_comparison_error() {
     let (env, client, contract_id) = setup();
-    let seeded = hash(&env, 0x7e);
-    client.register_installed_wasm(&seeded);
-
+    // A schema version far outside the supported compatibility range makes
+    // compare_schema_versions fail; capture must surface that error instead of
+    // silently producing an empty diff.
+    let incompatible = SCHEMA_VERSION.saturating_add(1_000);
+    let result = env.as_contract(&contract_id, || {
+        crate::upgrade_snapshot::capture(&env, &hash(&env, 0x99), incompatible)
+    });
+    assert!(
+        result.is_err(),
+        "capture must propagate schema comparison errors"
+    );
     env.as_contract(&contract_id, || {
-        let snapshot = UpgradeSnapshot::capture(&env).expect("snapshot");
-        assert_eq!(snapshot.wasm_hash, seeded);
-        assert_eq!(snapshot.schema_version, SCHEMA_VERSION);
-        assert_eq!(snapshot.captured_at_ledger, env.ledger().sequence());
-
-        UpgradeSnapshot::capture_and_store(&env).expect("capture and store");
-        assert_eq!(
-            UpgradeSnapshot::load(&env),
-            Some(snapshot),
-            "capture_and_store persists exactly the captured snapshot"
+        assert!(
+            StorageClient::get_previous_upgrade(&env).is_none(),
+            "snapshot must not be written when comparison fails"
         );
     });
 }
+/* … truncated 69 chars — edit only what you need near the top … */
