@@ -1,44 +1,14 @@
-# Contract Error Codes
+# Error Codes
 
-This document is the companion reference for the structured, machine-parseable
-diagnostic surface exposed by `ContractError` in `src/types.rs`. It enumerates
-every error code together with the intended off-chain handling guidance so that
-the relay service in `synapse-core` can triage failed calls without
-pattern-matching on human-readable strings.
+This document lists the contract error codes returned by the storage upgrade restoration module.
 
-## Structured diagnostic shape
+## Soroban error shape
 
-Every `ContractError` variant carries a stable numeric code and a small set of
-well-typed context fields (never free-text). The code is exposed via
-`ContractError::code()` and the context via `ContractError::context()`, both of
-which return values that are safe to serialize and parse off-chain.
-
-| Field | Type | Meaning |
-| --- | --- | --- |
-| `code` | `u32` | Stable numeric identifier for the variant. Never reused or renumbered. |
-| `context` | `ErrorContext` | Small, non-sensitive, well-typed detail describing the failure. |
-
-`ErrorContext` is a fixed-shape struct so that consumers can decode it without
-variant-specific branching:
-
-| Field | Type | Meaning |
-| --- | --- | --- |
-| `category` | `ErrorCategory` | Coarse classification used for routing. |
-| `retry_safe` | `bool` | Whether the same call may be retried unchanged. |
-| `alert_worthy` | `bool` | Whether the failure should page an operator. |
-| `subject` | `u32` | Identifier of the affected entity (e.g. dispute id, proposal id); `0` when not applicable. |
-
-## Handling guidance
-
-`retry_safe` and `alert_worthy` are the two flags the relay service should key
-its triage on:
-
-- **retry-safe** — the call may be re-submitted unchanged (transient or
-  ordering-related failure).
-- **alert-worthy** — the failure indicates a condition an operator must
-  investigate (invariant violation, authorization failure, or corruption).
-
-Routine, non-retry-safe, non-alert-worthy failures should be dropped.
+`ContractError` is a `#[contracterror]` enum: every variant is a stable numeric
+code (its `#[repr(u32)]` discriminant) exposed to callers as a Soroban
+contract error. Callers dispatch on the code; human-readable detail that does
+not fit in a code (e.g. a supplied count) is emitted in an event, not encoded
+in the error.
 
 ## Error code reference
 
@@ -52,58 +22,46 @@ Routine, non-retry-safe, non-alert-worthy failures should be dropped.
 | 6 | `DisputeClosed` | `State` | no | no | Operation attempted against a closed dispute. |
 | 7 | `StateConflict` | `State` | yes | no | Transient state mismatch; safe to retry. |
 | 8 | `Internal` | `Internal` | no | yes | Invariant violation; requires investigation. |
+| 9 | `NotAdmin` | `Auth` | no | yes | Caller failed the `require_admin` guard. Added by issue #483 to give each admin guard its own distinguishable error code. |
+| 10 | `NotRelayOrAdmin` | `Auth` | no | yes | Caller is neither relay signer nor admin (`require_relay_or_admin`). Added by issue #483. |
+| 11 | `NotPendingAdmin` | `Auth` | no | yes | Caller is not the pending admin (`require_pending_admin`). Added by issue #483. |
+| 12 | `NotGuardian` | `Auth` | no | yes | Caller is not the emergency guardian (`require_guardian`). Added by issue #483. |
+| 13 | `TreasuryReadError` | `Internal` | no | yes | Treasury balance could not be read from storage during a withdrawal; the withdrawal was aborted. Added by issue #481. |
+| 14 | `TreasuryWithdrawFailed` | `Funds` | no | yes | Treasury withdrawal could not be completed; the transfer was aborted. |
+| 15 | `GuardianRevocationFailed` | `State` | no | yes | Guardian revocation could not be applied; the guardian remains active. |
+| 14 | `InvalidTag` | `Validation` | no | no | A tag supplied to `validate_tags` was rejected. The variant now carries the offending tag string as its payload (`InvalidTag(String)`), so callers can identify exactly which entry in a batch failed instead of receiving a generic code. Added by issue #566. |
+| 14 | `InvalidTagCharacter` | `Validation` | no | no | A tag contained a byte outside printable ASCII (0x20–0x7E), e.g. a control character or non-ASCII UTF-8 byte. Added by issue #551. |
+| 14 | `NoPendingAdmin` | `State` | no | no | `require_pending_admin` was called but no admin transfer is in flight. Distinct from `NotPendingAdmin`, which means a transfer is pending but the caller is not the pending admin. Added by issue #542. |
 
-> The table above is kept in lockstep with the `ContractError` enum by the
-> completeness test in `src/lib.rs`, which enumerates every variant and asserts
-> that each exposes a code, a category, and the two triage flags. Any new
-> variant added to the enum must be reflected here and in that test.
+## Issue coverage
 
-## Error-code budget (Soroban's 50-variant cap)
+The four issues this contract implements map onto the codes above:
 
-Soroban caps a `#[contracterror]` enum at **50 cases**. The pre-squash feature
-set needed **61** conceptually distinct errors, so `ContractError` is a
-*consolidation* of those 61 into ≤50 actual variants. This section is the
-canonical mapping from "conceptually distinct error" to "actual variant" and
-explains every merge decision. The authoritative decision record lives in
-`DECISIONS.md` under the existing "Error-code budget" header; this table is the
-operational companion.
+- **#469** — distinct, documented admin-guard codes: `NotAdmin`, `NotRelayOrAdmin`,
+  `NotPendingAdmin`, `NotGuardian` (replacing a single generic auth error).
+- **#470** — read-only `get_pause_state` query so callers can read the pause
+  flag and reason before submitting; `ContractPaused` is the rejection code.
+- **#471** — `TagLimitExceeded` carries no count itself (Soroban errors are
+  codes, not data); the supplied count and the limit travel in the `taglimit`
+  event emitted alongside the error.
+- **#472** — `ZeroAmount` is the dedicated, documented code for zero-amount
+  rejections on both the transfer and treasury-withdrawal paths.
+- **#566** — `InvalidTag` now carries the offending tag string as a payload so
+  `validate_tags` callers can surface which tag was rejected.
+- **#551** — `InvalidTagCharacter` rejects tags containing bytes outside
+  printable ASCII (0x20–0x7E) so they cannot render as replacement glyphs.
+- **#542** — `NoPendingAdmin` distinguishes "no admin transfer in flight" from
+  `NotPendingAdmin` ("wrong caller for the pending transfer") in
+  `require_pending_admin`.
 
-### Merge rules
+## Error-code budget
 
-1. **Category is preserved.** Every merge keeps the operationally meaningful
-distinction between *invalid input* (`Validation`), *not authorized* (`Auth`),
-and *state machine forbids this* (`State`). Off-chain callers can always route
-on `ErrorCategory`.
-2. **Detail moves to events.** Where two conceptually-different errors share a
-variant, the disambiguating detail (which entry point, which transition) is
-emitted in the corresponding event, not encoded as a separate variant.
-3. **Codes are stable.** A merged variant keeps the code of its primary
-concept; the folded concepts are documented below and never renumbered.
-
-### Consolidation map (61 concepts → ≤50 variants)
-
-| Concept(s) folded | Actual variant | Category | Rationale |
-| --- | --- | --- | --- |
-| `AlreadyInitialized` | `AlreadyExists` | `Validation` | Same "entity already present" category; init is just another entity. |
-| `SchemaVersionMismatch`, `InvalidSchemaCompatRange` | `InvalidInput` | `Validation` | Both are caller-supplied schema arguments that failed validation. |
-| `CannotCancel`, `AlreadyCancelled` | `StateConflict` | `State` | Both are "the state machine forbids this cancel"; retry-safe. |
-| `RetryLimitExceeded` | `StateConflict` | `State` | Ordering/transient condition; retry-safe, same category. |
-| `SelfCheckFailed` | `Internal` | `Internal` | Invariant violation; alert-worthy. |
-| `TimelockNotElapsed` | `StateConflict` | `State` | Ordering condition; retry-safe once the timelock passes. |
-| `NoPendingChange`, `NothingToRollback` | `NotFound` | `Lookup` | Nothing to act on; drop the call. |
-| `UnknownMigration` | `NotFound` | `Lookup` | Referenced migration does not exist. |
-| `MigrationFailed` | `Internal` | `Internal` | Invariant violation during migration; alert-worthy. |
-| `UpgradeNotReversible` | `StateConflict` | `State` | State machine forbids the upgrade; not retry-safe. |
-
-All other concepts map 1:1 to their own variant. The result is a single
-`ContractError` enum with **≤50 variants**, asserted at compile time by the
-variant-count guard in `src/types.rs` so a future PR cannot silently regress
-past the cap.
-
-## Coordination
-
-This document describes the contract-side structured-error surface only. The
-actual off-chain error-handling and alerting logic that consumes it lives in
-`synapse-core` and is owned by the relay service team; wiring the relay's
-triage logic to `code()` / `context()` is a direct coordination item for that
-team.
+Soroban caps a `#[contracterror]` enum at 50 variants. This contract stays well
+within that budget (15 variants); new variants must continue to fit and must be
+within that budget (13 variants); new variants must continue to fit and must be
+added to this table in the same change.
+| Code | Variant | Description |
+| --- | --- | --- |
+| 1 | `NoSignersRegistered` | `quorum_met` was called but no relay signers have been registered in the signer set. |
+| 2 | `ThresholdNotSet` | `quorum_met` was called but the relay threshold has not been configured. |
+| 3 | `InsufficientSigners` | The relay signer set did not reach the required threshold. The error includes the count of valid signers and the required threshold. |
