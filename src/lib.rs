@@ -6,6 +6,7 @@
 
 mod admin;
 mod events;
+mod migration;
 mod storage;
 mod types;
 mod validation;
