@@ -29,15 +29,9 @@ use soroban_sdk::{Env, Vec};
 use crate::types::{
     AnchorTier, BondRecord, ContractError, ParamEntry, PendingRelaySigner, PendingUpgrade,
     PendingWithdrawal, RelaySignerSet, StorageKey, Transaction, TransactionStatus, TreasuryConfig,
-    UnbondRequest, UpgradeRecord, UpgradeSnapshot, IDEMPOTENCY_TTL_LEDGERS, MAX_BATCH_SIZE,
-    MAX_RETRY_COUNT, MAX_STATUS_PAGE_LIMIT, MAX_UPGRADE_HISTORY, RELAY_APPROVAL_TTL_LEDGERS,
-    SCHEMA_VERSION,
+    UnbondRequest, UpgradeRecord, UpgradeSnapshot, IDEMPOTENCY_TTL_LEDGERS, MAX_RETRY_COUNT,
+    MAX_STATUS_PAGE_LIMIT, MAX_UPGRADE_HISTORY, SCHEMA_VERSION,
 };
-
-/// Maximum number of tags that may be attached to a single transaction.
-///
-/// Enforced by `add_transaction_tag` so that tag metadata stays bounded.
-pub const MAX_TAGS_PER_TRANSACTION: u32 = 10;
 
 /// Unit struct hosting the storage surface; see the module documentation.
 pub struct StorageClient;
@@ -677,8 +671,9 @@ impl StorageClient {
             .remove(&StorageKey::IdempotencyKey(key.clone()));
     }
 
-    /// TTL used for the temporary replay window (advisory; the persistent
-    /// guard above never expires).
+    /// TTL of the temporary replay window (advisory; the persistent guard
+    /// above never expires). Kept for diagnostics and the docs.
+    #[allow(dead_code)]
     pub const IDEMPOTENCY_TTL: u32 = IDEMPOTENCY_TTL_LEDGERS;
 
     // ─── Disputes ──────────────────────────────────────────────────────────
@@ -1137,12 +1132,6 @@ impl StorageClient {
     pub fn live_schema_version(env: &Env) -> u32 {
         Self::get_schema_version(env).unwrap_or(SCHEMA_VERSION)
     }
-
-    /// Maximum batch size accepted by `batch_register_callback`.
-    pub const MAX_BATCH: u32 = MAX_BATCH_SIZE;
-
-    /// Approval record TTL in temporary storage (ADR-0004).
-    pub const APPROVAL_TTL: u32 = RELAY_APPROVAL_TTL_LEDGERS;
 }
 
 #[cfg(test)]

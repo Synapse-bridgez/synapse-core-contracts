@@ -1388,12 +1388,12 @@ pub fn emit_status_then_done(
 pub trait EventEmitter {
     /// Emit the `init` event (topic `init`) published exactly once by
     /// `initialize`.
-    fn initialised(env: &Env, admin: &Address, relay_signer: &Address);
+    fn initialised(env: &Self, admin: &Address, relay_signer: &Address);
 
     /// Emit the `reg` event (topic `reg`) for the first durable write of a
     /// transaction; idempotent replays emit nothing.
     fn transaction_registered(
-        env: &Env,
+        env: &Self,
         tx_id: &String,
         stellar_account: &String,
         amount: i128,
@@ -1406,7 +1406,7 @@ pub trait EventEmitter {
     /// Ordering: when the same invocation also emits `done`, `fail`,
     /// `cancel`, `retry` or `merged`, this event is published first.
     fn status_changed(
-        env: &Env,
+        env: &Self,
         tx_id: &String,
         old_status: TransactionStatus,
         new_status: TransactionStatus,
@@ -1416,26 +1416,26 @@ pub trait EventEmitter {
     ///
     /// Ordering: published after the `status` event of the same completion,
     /// and before the trailing `fee` event when a fee accrues.
-    fn transaction_completed(env: &Env, tx_id: &String, stellar_tx_hash: &String);
+    fn transaction_completed(env: &Self, tx_id: &String, stellar_tx_hash: &String);
 
     /// Emit the `fail` event (topic `fail`) for an anchor-side failure.
     ///
     /// Ordering: published after the `status` event of the same invocation.
     /// `fail` means the anchor genuinely failed and is deliberately distinct
     /// from `cancel`.
-    fn transaction_failed(env: &Env, tx_id: &String, reason: &String);
+    fn transaction_failed(env: &Self, tx_id: &String, reason: &String);
 
     /// Emit the `cancel` event (topic `cancel`) for an operator-side stop.
     ///
     /// Ordering: published after the `status` event of the same invocation.
-    fn transaction_cancelled(env: &Env, tx_id: &String, reason: &String);
+    fn transaction_cancelled(env: &Self, tx_id: &String, reason: &String);
 
     /// Emit the `merged` event (topic `merged`) for a duplicate merge.
     ///
     /// Ordering: published after the `status` event that retires the
     /// duplicate record.
     fn transaction_merged(
-        env: &Env,
+        env: &Self,
         primary: &String,
         duplicate: &String,
         reason: &String,
@@ -1445,60 +1445,60 @@ pub trait EventEmitter {
     /// Emit the `retry` event (topic `retry`) for a reopened transaction.
     ///
     /// Ordering: published after the `status` event of the same invocation.
-    fn transaction_retried(env: &Env, tx_id: &String, retry_count: u32, caller: &Address);
+    fn transaction_retried(env: &Self, tx_id: &String, retry_count: u32, caller: &Address);
 
     /// Emit the `partial` event (topic `partial`) for a partial settlement.
-    fn transaction_partially_settled(env: &Env, tx_id: &String, settled_amount: i128);
+    fn transaction_partially_settled(env: &Self, tx_id: &String, settled_amount: i128);
 
     /// Emit the `fwd` forwarding-intent event (topic `fwd`).
     ///
     /// Ordering: this is the strictly-last event of `set_forwarding_route`;
     /// clearing a route emits no event at all.
-    fn forwarding_intent(env: &Env, tx_id: &String, route: u64, caller: &Address);
+    fn forwarding_intent(env: &Self, tx_id: &String, route: u64, caller: &Address);
 
     /// Emit the `propose` event (topic `propose`) for an admin transfer
     /// proposal.
-    fn admin_transfer_proposed(env: &Env, current_admin: &Address, proposed_admin: &Address);
+    fn admin_transfer_proposed(env: &Self, current_admin: &Address, proposed_admin: &Address);
 
     /// Emit the `admin` event (topic `admin`) for an accepted transfer.
-    fn admin_transferred(env: &Env, old_admin: &Address, new_admin: &Address);
+    fn admin_transferred(env: &Self, old_admin: &Address, new_admin: &Address);
 
     /// Emit the `relay` event (topic `relay`) for a relay-signer rotation.
-    fn relay_signer_rotated(env: &Env, old_signer: &Address, new_signer: &Address);
+    fn relay_signer_rotated(env: &Self, old_signer: &Address, new_signer: &Address);
 
     /// Emit the `rs_add` event for a signer appended to the N-of-M set.
-    fn relay_signer_added(env: &Env, admin: &Address, signer: &Address);
+    fn relay_signer_added(env: &Self, admin: &Address, signer: &Address);
 
     /// Emit the `rs_rm` event for a signer removed from the N-of-M set.
-    fn relay_signer_removed(env: &Env, admin: &Address, signer: &Address);
+    fn relay_signer_removed(env: &Self, admin: &Address, signer: &Address);
 
     /// Emit the `rs_prop` event for a timelocked rotation proposal.
     fn relay_signer_change_proposed(
-        env: &Env,
+        env: &Self,
         admin: &Address,
         pending_signer: &Address,
         eta_ledger: u32,
     );
 
     /// Emit the `rs_canc` event for a cancelled rotation proposal.
-    fn relay_signer_change_cancelled(env: &Env, admin: &Address);
+    fn relay_signer_change_cancelled(env: &Self, admin: &Address);
 
     /// Emit the `pause` event (topic `pause`) for a pause-state toggle.
     ///
     /// Idempotency: re-pausing an already paused contract is a documented
     /// no-op success that still emits, so consumers key on the `paused`
     /// payload field rather than on event presence.
-    fn pause_toggled(env: &Env, paused: bool, admin: &Address);
+    fn pause_toggled(env: &Self, paused: bool, admin: &Address);
 
     /// Emit the `upgrade` event (topic `upgrade`) for an applied WASM swap.
     ///
     /// Ordering: only published after the swap succeeded, and after the
     /// `migrate` event when the upgrade also ran a migration.
-    fn contract_upgraded(env: &Env, admin: &Address, new_wasm_hash: &BytesN<32>, schema_version: u32);
+    fn contract_upgraded(env: &Self, admin: &Address, new_wasm_hash: &BytesN<32>, schema_version: u32);
 
     /// Emit the `up_prop` event for a timelocked upgrade proposal.
     fn upgrade_proposed(
-        env: &Env,
+        env: &Self,
         admin: &Address,
         wasm_hash: &BytesN<32>,
         schema_version: u32,
@@ -1506,13 +1506,13 @@ pub trait EventEmitter {
     );
 
     /// Emit the `up_can` event for a cancelled upgrade proposal.
-    fn upgrade_cancelled(env: &Env, admin: &Address, wasm_hash: &BytesN<32>);
+    fn upgrade_cancelled(env: &Self, admin: &Address, wasm_hash: &BytesN<32>);
 
     /// Emit the `up_fin` event for a finalized upgrade.
     ///
     /// Ordering: terminal event of the timelocked upgrade flow; published
     /// strictly after any preceding upgrade event of the same invocation.
-    fn upgrade_finalized(env: &Env, admin: &Address, wasm_hash: &BytesN<32>, schema_version: u32);
+    fn upgrade_finalized(env: &Self, admin: &Address, wasm_hash: &BytesN<32>, schema_version: u32);
 
     /// Emit the `rollback` event (topic `rollback`) for a successful
     /// rollback (#627).
@@ -1522,7 +1522,7 @@ pub trait EventEmitter {
     /// schema version have been restored. A refused rollback (empty history,
     /// migrated upgrade) emits nothing because the invocation aborts first.
     fn upgrade_rolled_back(
-        env: &Env,
+        env: &Self,
         admin: &Address,
         restored_wasm_hash: &BytesN<32>,
         schema_version: u32,
@@ -1533,34 +1533,34 @@ pub trait EventEmitter {
     ///
     /// Ordering: published before the WASM swap and its `upgrade` event; a
     /// failed migration aborts the invocation so neither event appears.
-    fn migration_executed(env: &Env, migration_id: u32, caller: &Address);
+    fn migration_executed(env: &Self, migration_id: u32, caller: &Address);
 
     /// Emit the `chk_pass` event for a passing post-upgrade self-check.
     ///
     /// Exactly one of `upgrade_self_check_passed` /
     /// `upgrade_self_check_failed` is emitted per check run.
-    fn upgrade_self_check_passed(env: &Env, schema_version: u32);
+    fn upgrade_self_check_passed(env: &Self, schema_version: u32);
 
     /// Emit the `chk_fail` event for a failing post-upgrade self-check.
     ///
     /// Alert-worthy: consumers should page on this topic. A failing check
     /// also fails the invocation that runs it, so the `chk_fail` event of a
     /// rolled-back call is diagnostic only; reconcile from ledger state.
-    fn upgrade_self_check_failed(env: &Env, schema_version: u32);
+    fn upgrade_self_check_failed(env: &Self, schema_version: u32);
 
     /// Emit the `fee` event (topic `fee`) for an accrued completion fee.
     ///
     /// Ordering: published after the `done` event of the same completion.
-    fn fee_accrued(env: &Env, tx_id: &String, fee_amount: i128, treasury_balance: i128);
+    fn fee_accrued(env: &Self, tx_id: &String, fee_amount: i128, treasury_balance: i128);
 
     /// Emit the `wprop` event for a proposed treasury withdrawal.
-    fn withdrawal_proposed(env: &Env, proposed_by: &Address, amount: i128, destination: &Address);
+    fn withdrawal_proposed(env: &Self, proposed_by: &Address, amount: i128, destination: &Address);
 
     /// Emit the `wexec` event for an executed treasury withdrawal.
     ///
     /// Ordering: published only after the treasury balance was debited.
     fn withdrawal_executed(
-        env: &Env,
+        env: &Self,
         authorized_by: &Address,
         amount: i128,
         destination: &Address,
@@ -1572,7 +1572,7 @@ pub trait EventEmitter {
     /// Ordering: terminal summary event; published strictly after every
     /// per-item `reg` event, which themselves follow input order.
     fn batch_processed(
-        env: &Env,
+        env: &Self,
         caller: &Address,
         batch_size: u32,
         first_tx_id: &String,
@@ -1580,33 +1580,33 @@ pub trait EventEmitter {
     );
 
     /// Emit the `dispute` event (topic `dispute`) for a raised dispute.
-    fn dispute_raised(env: &Env, tx_id: &String, reason: &String, caller: &Address);
+    fn dispute_raised(env: &Self, tx_id: &String, reason: &String, caller: &Address);
 
     /// Emit the `dsprslvd` event for a resolved dispute.
     ///
     /// Ordering: published after the `dispute` event for the same dispute.
-    fn dispute_resolved(env: &Env, tx_id: &String, upheld: bool, caller: &Address);
+    fn dispute_resolved(env: &Self, tx_id: &String, upheld: bool, caller: &Address);
 
     /// Emit the `param` event (topic `param`) for a param-registry mutation.
-    fn param_set(env: &Env, admin: &Address, name: &String, value: i128);
+    fn param_set(env: &Self, admin: &Address, name: &String, value: i128);
 
     /// Emit the `bonded` event for a collateral bond or top-up.
-    fn collateral_bonded(env: &Env, signer: &Address, amount: i128, total: i128);
+    fn collateral_bonded(env: &Self, signer: &Address, amount: i128, total: i128);
 
     /// Emit the `unbondrq` event for a pending unbond request.
     fn collateral_unbond_requested(
-        env: &Env,
+        env: &Self,
         signer: &Address,
         amount: i128,
         claimable_at_ledger: u32,
     );
 
     /// Emit the `unbondcl` event for a claimed unbond.
-    fn unbond_claimed(env: &Env, signer: &Address, amount: i128);
+    fn unbond_claimed(env: &Self, signer: &Address, amount: i128);
 
     /// Emit the `slashed` event for a slashed signer.
     fn signer_slashed(
-        env: &Env,
+        env: &Self,
         signer: &Address,
         caller: &Address,
         evidence_tx_id: &String,
@@ -1615,11 +1615,11 @@ pub trait EventEmitter {
     );
 
     /// Emit the `tierset` event for an anchor-tier mutation.
-    fn anchor_tier_set(env: &Env, admin: &Address, anchor: &Address, rebate_bps: u32, label: &String);
+    fn anchor_tier_set(env: &Self, admin: &Address, anchor: &Address, rebate_bps: u32, label: &String);
 
     /// Emit the `rebate` event for a computed effective fee.
     fn fee_rebate_computed(
-        env: &Env,
+        env: &Self,
         anchor: &Address,
         base_fee: i128,
         rebate_bps: u32,
@@ -1656,7 +1656,7 @@ pub trait ContractEventEmitter: EventEmitter {
     /// trailing `fee` event of an accruing completion is published by the
     /// caller after this composition returns.
     fn emit_status_then_done(
-        env: &Env,
+        env: &Self,
         tx_id: &String,
         old_status: TransactionStatus,
         new_status: TransactionStatus,
@@ -1668,7 +1668,7 @@ pub trait ContractEventEmitter: EventEmitter {
 
     /// Publish the `status` event followed by the `fail` event.
     fn emit_status_then_fail(
-        env: &Env,
+        env: &Self,
         tx_id: &String,
         old_status: TransactionStatus,
         new_status: TransactionStatus,
@@ -1680,7 +1680,7 @@ pub trait ContractEventEmitter: EventEmitter {
 
     /// Publish the `status` event followed by the `cancel` event.
     fn emit_status_then_cancel(
-        env: &Env,
+        env: &Self,
         tx_id: &String,
         old_status: TransactionStatus,
         new_status: TransactionStatus,
@@ -1692,12 +1692,12 @@ pub trait ContractEventEmitter: EventEmitter {
 }
 
 impl EventEmitter for Env {
-    fn initialised(env: &Env, admin: &Address, relay_signer: &Address) {
+    fn initialised(env: &Self, admin: &Address, relay_signer: &Address) {
         emit_initialised(env, admin, relay_signer);
     }
 
     fn transaction_registered(
-        env: &Env,
+        env: &Self,
         tx_id: &String,
         stellar_account: &String,
         amount: i128,
@@ -1715,7 +1715,7 @@ impl EventEmitter for Env {
     }
 
     fn status_changed(
-        env: &Env,
+        env: &Self,
         tx_id: &String,
         old_status: TransactionStatus,
         new_status: TransactionStatus,
@@ -1723,20 +1723,20 @@ impl EventEmitter for Env {
         emit_status_changed(env, tx_id, old_status, new_status);
     }
 
-    fn transaction_completed(env: &Env, tx_id: &String, stellar_tx_hash: &String) {
+    fn transaction_completed(env: &Self, tx_id: &String, stellar_tx_hash: &String) {
         emit_transaction_completed(env, tx_id, stellar_tx_hash);
     }
 
-    fn transaction_failed(env: &Env, tx_id: &String, reason: &String) {
+    fn transaction_failed(env: &Self, tx_id: &String, reason: &String) {
         emit_transaction_failed(env, tx_id, reason);
     }
 
-    fn transaction_cancelled(env: &Env, tx_id: &String, reason: &String) {
+    fn transaction_cancelled(env: &Self, tx_id: &String, reason: &String) {
         emit_transaction_cancelled(env, tx_id, reason);
     }
 
     fn transaction_merged(
-        env: &Env,
+        env: &Self,
         primary: &String,
         duplicate: &String,
         reason: &String,
@@ -1745,40 +1745,40 @@ impl EventEmitter for Env {
         emit_transaction_merged(env, primary, duplicate, reason, caller);
     }
 
-    fn transaction_retried(env: &Env, tx_id: &String, retry_count: u32, caller: &Address) {
+    fn transaction_retried(env: &Self, tx_id: &String, retry_count: u32, caller: &Address) {
         emit_transaction_retried(env, tx_id, retry_count, caller);
     }
 
-    fn transaction_partially_settled(env: &Env, tx_id: &String, settled_amount: i128) {
+    fn transaction_partially_settled(env: &Self, tx_id: &String, settled_amount: i128) {
         emit_transaction_partial_settled(env, tx_id, settled_amount);
     }
 
-    fn forwarding_intent(env: &Env, tx_id: &String, route: u64, caller: &Address) {
+    fn forwarding_intent(env: &Self, tx_id: &String, route: u64, caller: &Address) {
         emit_forwarding_intent(env, tx_id, route, caller);
     }
 
-    fn admin_transfer_proposed(env: &Env, current_admin: &Address, proposed_admin: &Address) {
+    fn admin_transfer_proposed(env: &Self, current_admin: &Address, proposed_admin: &Address) {
         emit_admin_transfer_proposed(env, current_admin, proposed_admin);
     }
 
-    fn admin_transferred(env: &Env, old_admin: &Address, new_admin: &Address) {
+    fn admin_transferred(env: &Self, old_admin: &Address, new_admin: &Address) {
         emit_admin_transferred(env, old_admin, new_admin);
     }
 
-    fn relay_signer_rotated(env: &Env, old_signer: &Address, new_signer: &Address) {
+    fn relay_signer_rotated(env: &Self, old_signer: &Address, new_signer: &Address) {
         emit_relay_signer_rotated(env, old_signer, new_signer);
     }
 
-    fn relay_signer_added(env: &Env, admin: &Address, signer: &Address) {
+    fn relay_signer_added(env: &Self, admin: &Address, signer: &Address) {
         emit_relay_signer_added(env, admin, signer);
     }
 
-    fn relay_signer_removed(env: &Env, admin: &Address, signer: &Address) {
+    fn relay_signer_removed(env: &Self, admin: &Address, signer: &Address) {
         emit_relay_signer_removed(env, admin, signer);
     }
 
     fn relay_signer_change_proposed(
-        env: &Env,
+        env: &Self,
         admin: &Address,
         pending_signer: &Address,
         eta_ledger: u32,
@@ -1786,16 +1786,16 @@ impl EventEmitter for Env {
         emit_relay_signer_change_proposed(env, admin, pending_signer, eta_ledger);
     }
 
-    fn relay_signer_change_cancelled(env: &Env, admin: &Address) {
+    fn relay_signer_change_cancelled(env: &Self, admin: &Address) {
         emit_relay_signer_change_cancelled(env, admin);
     }
 
-    fn pause_toggled(env: &Env, paused: bool, admin: &Address) {
+    fn pause_toggled(env: &Self, paused: bool, admin: &Address) {
         emit_pause_toggled(env, paused, admin);
     }
 
     fn contract_upgraded(
-        env: &Env,
+        env: &Self,
         admin: &Address,
         new_wasm_hash: &BytesN<32>,
         schema_version: u32,
@@ -1804,7 +1804,7 @@ impl EventEmitter for Env {
     }
 
     fn upgrade_proposed(
-        env: &Env,
+        env: &Self,
         admin: &Address,
         wasm_hash: &BytesN<32>,
         schema_version: u32,
@@ -1813,12 +1813,12 @@ impl EventEmitter for Env {
         emit_upgrade_proposed(env, admin, wasm_hash, schema_version, eta_ledger);
     }
 
-    fn upgrade_cancelled(env: &Env, admin: &Address, wasm_hash: &BytesN<32>) {
+    fn upgrade_cancelled(env: &Self, admin: &Address, wasm_hash: &BytesN<32>) {
         emit_upgrade_cancelled(env, admin, wasm_hash);
     }
 
     fn upgrade_finalized(
-        env: &Env,
+        env: &Self,
         admin: &Address,
         wasm_hash: &BytesN<32>,
         schema_version: u32,
@@ -1827,7 +1827,7 @@ impl EventEmitter for Env {
     }
 
     fn upgrade_rolled_back(
-        env: &Env,
+        env: &Self,
         admin: &Address,
         restored_wasm_hash: &BytesN<32>,
         schema_version: u32,
@@ -1835,28 +1835,28 @@ impl EventEmitter for Env {
         emit_upgrade_rolled_back(env, admin, restored_wasm_hash, schema_version);
     }
 
-    fn migration_executed(env: &Env, migration_id: u32, caller: &Address) {
+    fn migration_executed(env: &Self, migration_id: u32, caller: &Address) {
         emit_migration_executed(env, migration_id, caller);
     }
 
-    fn upgrade_self_check_passed(env: &Env, schema_version: u32) {
+    fn upgrade_self_check_passed(env: &Self, schema_version: u32) {
         emit_upgrade_self_check_passed(env, schema_version);
     }
 
-    fn upgrade_self_check_failed(env: &Env, schema_version: u32) {
+    fn upgrade_self_check_failed(env: &Self, schema_version: u32) {
         emit_upgrade_self_check_failed(env, schema_version);
     }
 
-    fn fee_accrued(env: &Env, tx_id: &String, fee_amount: i128, treasury_balance: i128) {
+    fn fee_accrued(env: &Self, tx_id: &String, fee_amount: i128, treasury_balance: i128) {
         emit_fee_accrued(env, tx_id, fee_amount, treasury_balance);
     }
 
-    fn withdrawal_proposed(env: &Env, proposed_by: &Address, amount: i128, destination: &Address) {
+    fn withdrawal_proposed(env: &Self, proposed_by: &Address, amount: i128, destination: &Address) {
         emit_withdrawal_proposed(env, proposed_by, amount, destination);
     }
 
     fn withdrawal_executed(
-        env: &Env,
+        env: &Self,
         authorized_by: &Address,
         amount: i128,
         destination: &Address,
@@ -1866,7 +1866,7 @@ impl EventEmitter for Env {
     }
 
     fn batch_processed(
-        env: &Env,
+        env: &Self,
         caller: &Address,
         batch_size: u32,
         first_tx_id: &String,
@@ -1875,24 +1875,24 @@ impl EventEmitter for Env {
         emit_batch_processed(env, caller, batch_size, first_tx_id, last_tx_id);
     }
 
-    fn dispute_raised(env: &Env, tx_id: &String, reason: &String, caller: &Address) {
+    fn dispute_raised(env: &Self, tx_id: &String, reason: &String, caller: &Address) {
         emit_dispute_raised(env, tx_id, reason, caller);
     }
 
-    fn dispute_resolved(env: &Env, tx_id: &String, upheld: bool, caller: &Address) {
+    fn dispute_resolved(env: &Self, tx_id: &String, upheld: bool, caller: &Address) {
         emit_dispute_resolved(env, tx_id, upheld, caller);
     }
 
-    fn param_set(env: &Env, admin: &Address, name: &String, value: i128) {
+    fn param_set(env: &Self, admin: &Address, name: &String, value: i128) {
         emit_param_set(env, admin, name, value);
     }
 
-    fn collateral_bonded(env: &Env, signer: &Address, amount: i128, total: i128) {
+    fn collateral_bonded(env: &Self, signer: &Address, amount: i128, total: i128) {
         emit_collateral_bonded(env, signer, amount, total);
     }
 
     fn collateral_unbond_requested(
-        env: &Env,
+        env: &Self,
         signer: &Address,
         amount: i128,
         claimable_at_ledger: u32,
@@ -1900,12 +1900,12 @@ impl EventEmitter for Env {
         emit_collateral_unbond_requested(env, signer, amount, claimable_at_ledger);
     }
 
-    fn unbond_claimed(env: &Env, signer: &Address, amount: i128) {
+    fn unbond_claimed(env: &Self, signer: &Address, amount: i128) {
         emit_unbond_claimed(env, signer, amount);
     }
 
     fn signer_slashed(
-        env: &Env,
+        env: &Self,
         signer: &Address,
         caller: &Address,
         evidence_tx_id: &String,
@@ -1923,7 +1923,7 @@ impl EventEmitter for Env {
     }
 
     fn anchor_tier_set(
-        env: &Env,
+        env: &Self,
         admin: &Address,
         anchor: &Address,
         rebate_bps: u32,
@@ -1933,7 +1933,7 @@ impl EventEmitter for Env {
     }
 
     fn fee_rebate_computed(
-        env: &Env,
+        env: &Self,
         anchor: &Address,
         base_fee: i128,
         rebate_bps: u32,

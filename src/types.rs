@@ -54,20 +54,24 @@ pub const MAX_TIER_LABEL_LEN: u32 = 16;
 /// Maximum page size accepted by `get_transactions_by_status`.
 pub const MAX_STATUS_PAGE_LIMIT: u32 = 50;
 /// Ledger TTL of the durable idempotency-key guard (~24 h).
+#[allow(dead_code)]
 pub const IDEMPOTENCY_TTL_LEDGERS: u32 = 18_000;
 /// Retry budget stored per transaction (4-bit field).
 pub const MAX_RETRY_COUNT: u32 = 15;
 /// Default timelock for `propose_upgrade` (ADR-0004, ~24 h).
 pub const DEFAULT_UPGRADE_DELAY_LEDGERS: u32 = 17_280;
 /// Default timelock for `propose_relay_signer`.
+#[allow(dead_code)]
 pub const DEFAULT_RELAY_SIGNER_DELAY_LEDGERS: u32 = 17_280;
 /// Default unbond delay when the `unbond_delay_ledgers` param is unset.
 pub const DEFAULT_UNBOND_DELAY_LEDGERS: u32 = 17_280;
 /// Default slash percentage in basis points (`slash_bps` param default).
 pub const DEFAULT_SLASH_BPS: u32 = 10_000;
 /// Default fee rate in basis points (`base_fee_bps` param default).
+#[allow(dead_code)]
 pub const DEFAULT_BASE_FEE_BPS: u32 = 0;
 /// Approval records live in temporary storage for ~100 ledgers (ADR-0004).
+#[allow(dead_code)]
 pub const RELAY_APPROVAL_TTL_LEDGERS: u32 = 100;
 
 /// Transaction lifecycle status.
@@ -94,6 +98,7 @@ pub enum TransactionStatus {
 
 impl TransactionStatus {
     /// Whether the status is terminal for the state machine.
+    #[allow(dead_code)]
     pub fn is_terminal(&self) -> bool {
         matches!(
             self,
@@ -119,6 +124,7 @@ pub enum CallbackType {
 }
 
 /// Minimal callback descriptor used by the batch ingestion tests.
+#[allow(dead_code)]
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Callback {

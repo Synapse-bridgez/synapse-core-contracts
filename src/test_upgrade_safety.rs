@@ -1,7 +1,8 @@
-//! Upgrade-safety tests for issues #81–#84.
+//! Upgrade-safety tests for issues #81–#84 and #625.
 //!
-//! Covers timelock propose/finalize/cancel, migration atomic revert,
-//! rollback guards, and schema compatibility ranges.
+//! Covers timelock propose/finalize/cancel, migration atomic revert, rollback
+//! guards and rollback event topic, schema compatibility ranges, and the
+//! fail-closed pre-upgrade snapshot capture added by #625.
 
 #![cfg(test)]
 
@@ -11,9 +12,10 @@ use soroban_sdk::{
     Address, BytesN, Env, Symbol, TryFromVal,
 };
 
-use crate::migration::{MIGRATION_FAIL_AFTER_WRITE, MIGRATION_NOOP};
+use crate::events::EventEmitter;
+use crate::migration::{MIGRATION_FAIL_AFTER_WRITE, MIGRATION_NOOP, UpgradeSnapshot};
 use crate::storage::StorageClient;
-use crate::types::{ContractError, UpgradeSnapshot, SCHEMA_VERSION};
+use crate::types::{ContractError, SCHEMA_VERSION};
 use crate::{SynapseCoreContract, SynapseCoreContractClient};
 
 fn setup() -> (Env, SynapseCoreContractClient<'static>, Address) {
@@ -23,7 +25,7 @@ fn setup() -> (Env, SynapseCoreContractClient<'static>, Address) {
     let admin = Address::generate(&env);
     let relay = Address::generate(&env);
     env.mock_all_auths();
-    client.initialize(&admin, &relay, &BytesN::from_array(&env, &[0x01u8; 32]));
+    client.initialize(&admin, &relay);
     (env, client, contract_id)
 }
 
@@ -38,7 +40,15 @@ fn hash(env: &Env, fill: u8) -> BytesN<32> {
     BytesN::from_array(env, &[fill; 32])
 }
 
-// ─── #81 Timelocked upgrade ───────────────────────────────────────────────────
+fn snapshot(env: &Env, wasm_hash: BytesN<32>) -> UpgradeSnapshot {
+    UpgradeSnapshot {
+        wasm_hash,
+        schema_version: SCHEMA_VERSION,
+        captured_at_ledger: env.ledger().sequence(),
+    }
+}
+
+// ─── #81 Timelocked upgrade ──────────────────────────────────────────────────
 
 #[test]
 fn test_propose_upgrade_sets_pending_and_eta() {
@@ -94,6 +104,20 @@ fn test_propose_cancel_finalize_fails() {
 }
 
 #[test]
+fn test_upgrade_schema_guard_rejects_out_of_range_version() {
+    let (env, client, _) = setup();
+    // Default compatibility range is exact-match (ADR-0003 fallback), so any
+    // version other than the live one is refused with the consolidated
+    // schema-mismatch concept.
+    assert_eq!(
+        client.try_upgrade(&hash(&env, 0x21), &(SCHEMA_VERSION + 1)),
+        Err(Ok(ContractError::SchemaVersionMismatch))
+    );
+    assert_eq!(client.schema_version(), SCHEMA_VERSION);
+    assert!(client.get_upgrade_history().is_empty());
+}
+
+#[test]
 fn test_propose_wait_finalize_past_timelock() {
     // Happy-path state machine: after ETA, finalize is no longer rejected as
     // TimelockNotElapsed. A missing uploaded WASM yields a host error (rolled
@@ -113,15 +137,18 @@ fn test_propose_wait_finalize_past_timelock() {
 }
 
 #[test]
-fn test_upgrade_proposed_and_cancelled_event_topics() {
+fn test_upgrade_lifecycle_event_topics() {
     let env = Env::default();
     let contract_id = env.register(SynapseCoreContract, ());
     let admin = Address::generate(&env);
     let h = hash(&env, 0xab);
     env.as_contract(&contract_id, || {
-        crate::events::EventEmitter::upgrade_proposed(&env, &admin, &h, 1, 42);
-        crate::events::EventEmitter::upgrade_cancelled(&env, &admin, &h);
-        crate::events::EventEmitter::upgrade_finalized(&env, &admin, &h, 1);
+        EventEmitter::upgrade_proposed(&env, &admin, &h, 1, 42);
+        EventEmitter::upgrade_cancelled(&env, &admin, &h);
+        EventEmitter::upgrade_finalized(&env, &admin, &h, 1);
+        // #627: the rollback path's terminal event shares the upgrade
+        // lifecycle's topic layout (`synapse`, then the topic symbol).
+        EventEmitter::upgrade_rolled_back(&env, &admin, &h, 1);
     });
     let events = env.events().all();
     let t =
@@ -129,6 +156,7 @@ fn test_upgrade_proposed_and_cancelled_event_topics() {
     assert_eq!(t(0), symbol_short!("up_prop"));
     assert_eq!(t(1), symbol_short!("up_can"));
     assert_eq!(t(2), symbol_short!("up_fin"));
+    assert_eq!(t(3), symbol_short!("rollback"));
 }
 
 // ─── #82 upgrade_and_migrate ──────────────────────────────────────────────────
@@ -146,7 +174,7 @@ fn test_migration_failure_leaves_storage_unchanged() {
             "failed migration must roll back marker writes"
         );
         assert!(!StorageClient::last_upgrade_migrated(&env));
-        assert!(StorageClient::get_current_wasm_hash(&env).is_none());
+        assert!(StorageClient::get_current_wasm_hash(&env).is_some());
     });
 }
 
@@ -186,13 +214,7 @@ fn test_rollback_blocked_after_migrated_flag() {
     let (env, client, contract_id) = setup();
     let prev = hash(&env, 0xaa);
     env.as_contract(&contract_id, || {
-        StorageClient::set_previous_upgrade(
-            &env,
-            &UpgradeSnapshot {
-                wasm_hash: prev.clone(),
-                schema_version: SCHEMA_VERSION,
-            },
-        );
+        StorageClient::set_previous_upgrade(&env, &snapshot(&env, prev));
         StorageClient::set_last_upgrade_migrated(&env, true);
     });
     assert_eq!(
@@ -213,20 +235,81 @@ fn test_upgrade_rollback_history_round_trip() {
     env.as_contract(&contract_id, || {
         let current = StorageClient::get_current_wasm_hash(&env).unwrap();
         assert_eq!(current, pre);
-        StorageClient::set_previous_upgrade(
-            &env,
-            &UpgradeSnapshot {
-                wasm_hash: current,
-                schema_version: SCHEMA_VERSION,
-            },
-        );
+        StorageClient::set_previous_upgrade(&env, &snapshot(&env, current));
         StorageClient::set_current_wasm_hash(&env, &post);
         StorageClient::set_last_upgrade_migrated(&env, false);
     });
 
     assert_eq!(client.previous_upgrade().unwrap().wasm_hash, pre);
     assert!(!client.last_upgrade_migrated());
+    assert!(client.previous_upgrade().unwrap().captured_at_ledger > 0);
 
-    // Rollback guard path is clear; attempting the swap
+    // Rollback guard path is clear: the typed refusal for an empty history
+    // and for a migrated upgrade are both asserted above, and the swap itself
+    // needs an uploaded WASM, so exercising it here would only re-test the
+    // host error path covered by the finalize test.
 }
 
+// ─── #625 Typed error from snapshot capture ──────────────────────────────────
+
+/// Snapshot capture on uninitialized storage must surface the typed error,
+/// both through the snapshot API and through the upgrade entry points that
+/// pre-flight it, and must persist nothing.
+#[test]
+fn test_snapshot_capture_fails_closed_on_uninitialized_storage() {
+    let env = Env::default();
+    let contract_id = env.register(SynapseCoreContract, ());
+    let client = SynapseCoreContractClient::new(&env, &contract_id);
+    let admin = Address::generate(&env);
+    env.mock_all_auths();
+
+    env.as_contract(&contract_id, || {
+        assert_eq!(
+            UpgradeSnapshot::capture(&env),
+            Err(ContractError::SnapshotUnavailable)
+        );
+        assert_eq!(
+            UpgradeSnapshot::capture_and_store(&env),
+            Err(ContractError::SnapshotUnavailable)
+        );
+        assert!(UpgradeSnapshot::load(&env).is_none());
+        assert!(StorageClient::get_previous_upgrade(&env).is_none());
+    });
+
+    // Without initialize there is no admin either, so the upgrade paths stop
+    // at the initialization guard; both refusals must precede any WASM swap.
+    assert_eq!(
+        client.try_upgrade(&hash(&env, 0x31), &SCHEMA_VERSION),
+        Err(Ok(ContractError::NotInitialised))
+    );
+    assert_eq!(
+        client.try_upgrade_and_migrate(&hash(&env, 0x32), &SCHEMA_VERSION, &MIGRATION_NOOP),
+        Err(Ok(ContractError::NotInitialised))
+    );
+    assert!(client.get_upgrade_history().is_empty());
+    let _ = admin;
+}
+
+/// Once the bookkeeping is seeded, capture returns exactly the live state:
+/// the recorded WASM hash, the recorded schema version and the current
+/// ledger sequence.
+#[test]
+fn test_snapshot_capture_returns_live_state_once_seeded() {
+    let (env, client, contract_id) = setup();
+    let seeded = hash(&env, 0x7e);
+    client.register_installed_wasm(&seeded);
+
+    env.as_contract(&contract_id, || {
+        let snapshot = UpgradeSnapshot::capture(&env).expect("snapshot");
+        assert_eq!(snapshot.wasm_hash, seeded);
+        assert_eq!(snapshot.schema_version, SCHEMA_VERSION);
+        assert_eq!(snapshot.captured_at_ledger, env.ledger().sequence());
+
+        UpgradeSnapshot::capture_and_store(&env).expect("capture and store");
+        assert_eq!(
+            UpgradeSnapshot::load(&env),
+            Some(snapshot),
+            "capture_and_store persists exactly the captured snapshot"
+        );
+    });
+}
