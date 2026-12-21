@@ -41,7 +41,11 @@ use crate::types::ContractError;
 ///
 /// # Errors
 /// - [`ContractError::NotAdmin`] — caller is authenticated but is not the admin.
-pub fn require_admin(env: &Env, caller: &Address, admin: &Address) -> Result<(), ContractError> {
+pub fn require_admin(
+    _env: &soroban_sdk::Env,
+    caller: &Address,
+    admin: &Address,
+) -> Result<(), ContractError> {
     caller.require_auth();
     if caller != admin {
         return Err(ContractError::NotAdmin);
@@ -113,13 +117,13 @@ pub fn require_pending_admin(
 /// # Errors
 /// - [`ContractError::NotGuardian`] — caller is not the guardian.
 pub fn require_guardian(
-    env: &Env,
+    _env: &soroban_sdk::Env,
     caller: &Address,
     guardian: &Option<Address>,
 ) -> Result<(), ContractError> {
     let guardian = match guardian {
         Some(guardian) => guardian,
-        None => return Err(ContractError::GuardianNotSet),
+        None => return Err(ContractError::NotGuardian),
     };
     caller.require_auth();
     if caller != guardian {

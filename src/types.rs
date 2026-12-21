@@ -6,11 +6,7 @@
 
 use soroban_sdk::{contracterror, contracttype, Address, BytesN, String};
 
-/// Storage keys used by the contract.
-///
-/// Enforced by `crate::storage::add_transaction_tag`. When the bound is
-/// exceeded the contract emits a `taglimit` event carrying the supplied count
-/// and the limit (issue #471).
+/// Maximum number of tags allowed per transaction (issue #471).
 pub const MAX_TAGS_PER_TRANSACTION: u32 = 10;
 
 /// Storage keys for the minimal contract state.
@@ -46,8 +42,6 @@ pub enum DataKey {
 }
 
 /// Snapshot of the contract's pause state, returned by `get_pause_state`.
-/// Every persistent entry is namespaced under one of these variants so that
-/// upgrades can reason about the full storage surface.
 ///
 /// # Storage encoding
 ///
@@ -66,29 +60,9 @@ pub enum DataKey {
 /// `src/test_pause.rs` pins this exact encoding for every variant.
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub enum StorageKey {
-    /// Contract administrator address.
-    Admin,
-    /// Primary relay signer address.
-    RelaySigner,
-    /// Whether the contract has been initialised.
-    Initialised,
-    /// Schema version of the persisted state.
-    SchemaVersion,
-    /// Monotonic counter used to allocate transaction ids.
-    TxCounter,
-    /// A transaction record keyed by its id.
-    Transaction(u64),
-    /// Idempotency key -> transaction id mapping.
-    IdempotencyKey(String),
-    /// Registered callback endpoint for a transaction.
-    Callback(u64),
-    /// Pause flag.
-    Paused,
-    /// Relay signer set used for quorum-based upgrades.
-    RelaySignerSet,
-    /// Quorum threshold for the relay signer set.
-    RelayThreshold,
+pub struct PauseState {
+    pub paused: bool,
+    pub reason: Option<String>,
 }
 
 /// Lifecycle status of a registered transaction.
@@ -99,6 +73,7 @@ pub enum TransactionStatus {
     Pending = 0,
     Completed = 1,
     Failed = 2,
+    Processing = 3,
 }
 
 /// Type of callback being registered.
@@ -179,30 +154,14 @@ pub enum ContractError {
     TreasuryNotInitialized = 25,
     /// A tag failed validation (issue #566). The payload carries the
     /// offending tag string so callers can identify which entry was rejected.
-    InvalidTag(String) = 26,
-    /// `quorum_met` failed: no relay signers are registered (issue #563).
-    NoRelaySigners = 25,
-    /// `quorum_met` failed: the relay threshold has not been set (issue #563).
-    RelayThresholdNotSet = 26,
+    InvalidTag = 26,
     /// `quorum_met` failed: fewer valid signers than the threshold (issue #563).
     InsufficientRelaySigners = 27,
-    AlreadyInitialised = 1,
-    NotInitialised = 2,
-    Unauthorized = 3,
-    InvalidAmount = 4,
-    InvalidAsset = 5,
-    InvalidAccount = 6,
-    InvalidTransactionId = 7,
-    InvalidIdempotencyKey = 8,
-    InvalidCallbackStatus = 9,
-    DuplicateRequest = 10,
-    TransactionNotFound = 11,
-    ContractPaused = 12,
-    NotRelaySigner = 13,
-    StorageError = 14,
-    InvalidThreshold = 15,
-    DuplicateRelaySigner = 16,
+    /// The contract has already been initialised.
+    AlreadyInitialised = 28,
     /// A relay threshold of zero was supplied (issue #540). The threshold must
     /// be at least 1 so `quorum_met` cannot be trivially satisfied.
-    InvalidThreshold = 25,
+    InvalidThreshold = 29,
+    /// An unrecognised schema change direction was supplied (issue #622).
+    UnknownSchemaChangeDirection = 30,
 }

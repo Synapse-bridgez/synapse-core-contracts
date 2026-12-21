@@ -20,9 +20,6 @@
 .env.*
 !.env.example
 
-# Cargo lock for libraries (keep for binaries/contracts)
-# Cargo.lock is intentionally tracked for this contract workspace
-
 # Coverage and profiling
 /coverage/
 *.profraw
@@ -50,3 +47,7 @@ test-vectors.json.tmp
 *.swp
 *.swo
 .DS_Store
+
+# Cargo mutants output
+mutants.out/
+mutants.out.old/

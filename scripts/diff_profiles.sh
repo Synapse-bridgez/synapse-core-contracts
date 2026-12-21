@@ -53,6 +53,10 @@ diff_keys=$(diff --unchanged-line-format='' \
   --old-line-format='%L' --new-line-format='%L' "$a" "$b" \
   | sed -E 's/^[+-]//' | sort -u || true)
 
+# Track whether any difference was actually printed so we can exit non-zero
+# when the diff is non-empty, regardless of which code path produced output.
+found_diff=0
+
 if [[ -z "$diff_keys" ]]; then
   if [[ "$mode" == "self-test" ]]; then
     echo "SELF-TEST FAILED: the injected debug_assertions divergence was not detected." >&2
@@ -68,6 +72,7 @@ else
     echo "  key: $key"
     echo "    $a: ${va:-<missing>}"
     echo "    $b: ${vb:-<missing>}"
+    found_diff=1
   done <<< "$diff_keys"
   if [[ "$mode" == "self-test" ]]; then
     echo "SELF-TEST OK: the injected divergence was detected (diff above is expected)."
@@ -75,5 +80,10 @@ else
   fi
   echo "DIVERGENCE: observable behaviour differs between release and release-with-logs." >&2
   echo "Something in the contract depends on debug-assertions; see the diff above." >&2
+  exit 1
+fi
+
+# If diff_keys was non-empty but every line was blank (edge case), still exit 1.
+if [[ "$found_diff" -ne 0 ]]; then
   exit 1
 fi
