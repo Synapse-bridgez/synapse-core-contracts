@@ -1,4 +1,4 @@
-// src/migration.rs & src/storage.rs - Issues #375, #376, #374, #373
+// src/migration.rs & src/storage.rs - Issues #375, #376, #374, #373, #616
 
 #![no_std]
 
@@ -28,13 +28,13 @@ pub fn validate_tags(tags: &[Symbol]) -> Result<(), Symbol> {
 }
 
 // ============================================================================
-// Issue #373: Schema diff treats removed field as incompatible
+// Issue #373 / #616: classify_compatibility treats added required field as compatible
 // ============================================================================
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum SchemaChange {
     FieldAdded { name: String },
-    FieldRemoved { name: String },  // FIX: This is INCOMPATIBLE
+    FieldRemoved { name: String },
     FieldTypeChanged { name: String },
 }
 
@@ -43,10 +43,19 @@ pub struct SchemaDiff {
     pub changes: Vec<SchemaChange>,
 }
 
-pub fn classify_compatibility(change: &SchemaChange) -> bool {
+/// Classify whether a single schema change is backward-compatible.
+///
+/// An added field is only compatible when it is optional (has a default
+/// value): existing records that pre-date the new schema can still be
+/// deserialised without the new field present.  A required added field
+/// (no default) is **breaking** — any reader built against the new schema
+/// will fail on an old record that lacks the field.
+///
+/// A removed field is always breaking.  A type change is always breaking.
+pub fn classify_compatibility(change: &SchemaChange, field: &SchemaField) -> bool {
     match change {
-        SchemaChange::FieldAdded { .. } => true,  // Compatible: forward compatible
-        SchemaChange::FieldRemoved { .. } => false,  // FIX: INCOMPATIBLE - readers expect field
+        SchemaChange::FieldAdded { .. } => field.is_optional,
+        SchemaChange::FieldRemoved { .. } => false,  // INCOMPATIBLE
         SchemaChange::FieldTypeChanged { .. } => false,  // Incompatible
     }
 }
@@ -56,7 +65,7 @@ pub fn classify_compatibility(change: &SchemaChange) -> bool {
 // caused the incompatibility instead of a generic failure.
 pub fn describe_incompatible_change(change: &SchemaChange) -> String {
     match change {
-        SchemaChange::FieldAdded { name } => format!("field added: {}", name),
+        SchemaChange::FieldAdded { name } => format!("required field added: {}", name),
         SchemaChange::FieldRemoved { name } => format!("field removed: {}", name),
         SchemaChange::FieldTypeChanged { name } => format!("field type changed: {}", name),
     }
@@ -65,30 +74,31 @@ pub fn describe_incompatible_change(change: &SchemaChange) -> String {
 pub fn compare_schema_versions(old: &Schema, new: &Schema) -> Result<SchemaDiff, Symbol> {
     let mut changes = Vec::new();
 
-    // Find removed fields
+    // Find removed fields (always breaking)
     for field in &old.fields {
         if !new.fields.iter().any(|f| f.name == field.name) {
-            changes.push(SchemaChange::FieldRemoved {
+            let change = SchemaChange::FieldRemoved {
                 name: field.name.clone(),
-            });
+            };
+            if !classify_compatibility(&change, field) {
+                return Err(symbol_short!("incompatible"));
+            }
+            changes.push(change);
         }
     }
 
-    // Find added fields
+    // Find added fields — only compatible when is_optional == true
     for field in &new.fields {
         if !old.fields.iter().any(|f| f.name == field.name) {
-            changes.push(SchemaChange::FieldAdded {
+            let change = SchemaChange::FieldAdded {
                 name: field.name.clone(),
-            });
-        }
-    }
-
-    // Check compatibility
-    for change in &changes {
-        if !classify_compatibility(change) {
-            // Issue #523: include the offending change detail in the error output.
-            let detail = describe_incompatible_change(change);
-            return Err(symbol_short!("incompatible"));
+            };
+            if !classify_compatibility(&change, field) {
+                // Issue #523: include the offending change detail in the error output.
+                let _detail = describe_incompatible_change(&change);
+                return Err(symbol_short!("incompatible"));
+            }
+            changes.push(change);
         }
     }
 
@@ -108,6 +118,11 @@ pub struct Schema {
 #[derive(Debug, Clone)]
 pub struct SchemaField {
     pub name: String,
+    /// Whether the field carries a default value and may be absent in records
+    /// written by an older schema version.  A field that is not optional is
+    /// *required*: adding it without a default is a breaking change because
+    /// existing records lack the field.
+    pub is_optional: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -189,7 +204,7 @@ mod tests {
     fn test_removed_field_incompatible() {
         let old_schema = Schema {
             version: 1,
-            fields: vec![SchemaField { name: "field1".into() }],
+            fields: vec![SchemaField { name: "field1".into(), is_optional: false }],
         };
 
         let new_schema = Schema {
@@ -202,7 +217,7 @@ mod tests {
     }
 
     #[test]
-    fn test_added_field_compatible() {
+    fn test_added_optional_field_compatible() {
         let old_schema = Schema {
             version: 1,
             fields: vec![],
@@ -210,10 +225,27 @@ mod tests {
 
         let new_schema = Schema {
             version: 2,
-            fields: vec![SchemaField { name: "new_field".into() }],
+            fields: vec![SchemaField { name: "new_field".into(), is_optional: true }],
         };
 
         let result = compare_schema_versions(&old_schema, &new_schema);
-        assert!(result.is_ok());  // Forward compatible
+        assert!(result.is_ok());  // Forward compatible — has a default
+    }
+
+    #[test]
+    fn test_added_required_field_incompatible() {
+        let old_schema = Schema {
+            version: 1,
+            fields: vec![],
+        };
+
+        let new_schema = Schema {
+            version: 2,
+            fields: vec![SchemaField { name: "required_field".into(), is_optional: false }],
+        };
+
+        // A required field has no default; existing records lack it → breaking
+        let result = compare_schema_versions(&old_schema, &new_schema);
+        assert!(result.is_err(), "adding a required field must be classified as breaking");
     }
 }

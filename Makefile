@@ -2,8 +2,8 @@
 
 # Run the full local check suite — mirrors the CI job exactly.
 # A passing `make check` guarantees the same commit will pass CI.
-# Each stage is run in order; on failure the stage name is printed before
-# exiting non-zero so contributors know exactly what broke.
+# Each stage prints its command line before running so contributors can
+# reproduce any failure by copy-pasting the echoed line.
 check: hooks
 check:
 	@if [ ! -e .git/hooks/pre-commit ]; then \
@@ -13,28 +13,14 @@ check:
 	@$(MAKE) --no-print-directory _check-stage STAGE=clippy CMD='cargo clippy --all-targets -- -D warnings'
 	@$(MAKE) --no-print-directory _check-stage STAGE=test CMD='cargo test --verbose'
 	@$(MAKE) --no-print-directory _check-stage STAGE=wasm CMD='GIT_COMMIT_HASH=$$(git rev-parse HEAD 2>/dev/null || echo unknown) cargo build --target wasm32-unknown-unknown --release'
+	@$(MAKE) --no-print-directory _check-stage STAGE=schema CMD='scripts/check_schema_migration.sh'
+	@$(MAKE) --no-print-directory _check-stage STAGE=resources CMD='scripts/check_resource_budget.sh'
+	@$(MAKE) --no-print-directory _check-stage STAGE=wasm-size CMD='scripts/check_wasm_size.sh'
 
-# Internal helper: run a single check stage and name it on failure.
+# Internal helper: print the command, run it, and name the stage on failure.
 _check-stage:
+	@echo "==> $(CMD)"
 	@$(CMD) || { echo "make check: stage '$(STAGE)' failed" >&2; exit 1; }
-#
-# Each stage prints its name before running and writes "FAILED: <stage>" to
-# stderr when it exits non-zero, so CI logs and local runs always identify
-# the failing step by name.
-check:
-	@echo "[1/4] fmt" && \
-		cargo fmt --all -- --check || \
-		{ echo "FAILED: fmt" >&2; exit 1; }
-	@echo "[2/4] clippy" && \
-		cargo clippy --all-targets -- -D warnings || \
-		{ echo "FAILED: clippy" >&2; exit 1; }
-	@echo "[3/4] test" && \
-		cargo test --verbose || \
-		{ echo "FAILED: test" >&2; exit 1; }
-	@echo "[4/4] wasm" && \
-		GIT_COMMIT_HASH=$$(git rev-parse HEAD 2>/dev/null || echo unknown) \
-		cargo build --target wasm32-unknown-unknown --release || \
-		{ echo "FAILED: wasm" >&2; exit 1; }
 
 # ── Individual targets ────────────────────────────────────────────────────────
 

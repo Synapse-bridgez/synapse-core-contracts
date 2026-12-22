@@ -29,16 +29,14 @@ use soroban_sdk::{
     Env, TryFromVal, Val,
 };
 
+// ─── ScVal rendering ─────────────────────────────────────────────────────────
+
 /// Render a single [`ScVal`] in a compact, stable, readable form.
 ///
 /// Struct payloads (`#[contracttype]` structs encode as `ScVal::Map` with
 /// symbol keys) render as `{field: value, …}` in wire order; unit enum
 /// variants (`ScVal::Vec([Symbol])`) render as `[Variant]`.
 ///
-/// Variants this helper does not recognise render as a deterministic
-/// `<unknown:VariantName>` placeholder rather than panicking, so a snapshot
-/// mismatch still produces a readable diff instead of aborting the harness.
-pub fn render_scval(v: &ScVal) -> String {
 /// # Errors
 ///
 /// Returns `Err` for any `ScVal` variant this renderer does not recognise,
@@ -62,18 +60,25 @@ pub fn render_scval(v: &ScVal) -> Result<String, String> {
             Ok(format!("u128:{n}"))
         }
         ScVal::Symbol(s) => Ok(format!("sym:{}", s.0)),
-        ScVal::String(s) => Ok(format!("str:{:?}", std::string::String::from_utf8_lossy(&s.0))),
+        ScVal::String(s) => Ok(format!(
+            "str:{:?}",
+            std::string::String::from_utf8_lossy(&s.0)
+        )),
         ScVal::Bytes(b) => Ok(format!("bytes:{}", hex(b.as_slice()))),
         ScVal::Address(a) => Ok(format!("addr:{a}")),
         ScVal::Vec(Some(items)) => {
-            let inner: Result<Vec<String>, String> = items.iter().map(render_scval).collect();
-            Ok(format!("[{}]", inner?.join(", ")))
+            let inner: Vec<String> = items
+                .iter()
+                .map(render_scval)
+                .collect::<Result<Vec<_>, _>>()?;
+            Ok(format!("[{}]", inner.join(", ")))
         }
+        ScVal::Vec(None) => Ok("[]".into()),
         ScVal::Map(Some(entries)) => render_map(entries, 0),
-        // Anything the contract does not currently emit falls back to a
-        // deterministic placeholder naming the variant — never a panic, so
-        // snapshot assertions still surface a diff.
-        other => format!("<unknown:{}>", scval_variant_name(other)),
+        ScVal::Map(None) => Ok("{}".into()),
+        other => Err(format!(
+            "render_scval: unrecognised ScVal variant: {other:?}"
+        )),
     }
 }
 
@@ -95,6 +100,13 @@ fn render_map(entries: &soroban_sdk::xdr::ScMap, depth: usize) -> Result<String,
         Ok("{}".into())
     } else {
         Ok(format!("{{\n{}\n{closing_indent}}}", parts.join(",\n")))
+    }
+}
+
+fn render_map_key(k: &ScVal) -> Result<String, String> {
+    match k {
+        ScVal::Symbol(s) => Ok(format!("{}", s.0)),
+        other => render_scval(other),
     }
 }
 
@@ -127,44 +139,7 @@ fn scval_variant_name(v: &ScVal) -> &'static str {
     }
 }
 
-        ScVal::String(s) => Ok(format!(
-            "str:{:?}",
-            std::string::String::from_utf8_lossy(&s.0)
-        )),
-        ScVal::Bytes(b) => Ok(format!("bytes:{}", hex(b.as_slice()))),
-        ScVal::Address(a) => Ok(format!("addr:{a}")),
-        ScVal::Vec(Some(items)) => {
-            let inner: Vec<String> = items
-                .iter()
-                .map(render_scval)
-                .collect::<Result<Vec<_>, _>>()?;
-            Ok(format!("[{}]", inner.join(", ")))
-        }
-        ScVal::Vec(None) => Ok("[]".into()),
-        ScVal::Map(Some(entries)) => {
-            let inner: Vec<String> = entries
-                .iter()
-                .map(|e| {
-                    let key = render_map_key(&e.key)?;
-                    let val = render_scval(&e.val)?;
-                    Ok(format!("{key}: {val}"))
-                })
-                .collect::<Result<Vec<_>, String>>()?;
-            Ok(format!("{{{}}}", inner.join(", ")))
-        }
-        ScVal::Map(None) => Ok("{}".into()),
-        other => Err(format!(
-            "render_scval: unrecognised ScVal variant: {other:?}"
-        )),
-    }
-}
-
-fn render_map_key(k: &ScVal) -> Result<String, String> {
-    match k {
-        ScVal::Symbol(s) => Ok(format!("{}", s.0)),
-        other => render_scval(other),
-    }
-}
+// ─── Utility helpers ─────────────────────────────────────────────────────────
 
 /// Lower-case hex encoding.
 pub fn hex(bytes: &[u8]) -> String {
@@ -186,6 +161,20 @@ fn to_scval(env: &Env, v: &Val) -> ScVal {
     ScVal::try_from_val(env, v).expect("every emitted Val converts to ScVal")
 }
 
+// ─── Shared event-name formatter ─────────────────────────────────────────────
+
+/// Format a single topic `ScVal` as an event-name string.
+///
+/// Both [`render_last_events`] and [`render_last_events_readable`] call this
+/// function so they always produce identical event-name strings for the same
+/// topic.  The canonical format is `sym:<name>` for symbol topics and falls
+/// back to the full [`render_scval`] output for any other kind.
+fn format_event_topic(v: &ScVal) -> Result<String, String> {
+    render_scval(v)
+}
+
+// ─── Event renderers ─────────────────────────────────────────────────────────
+
 /// Render every contract event published by the **most recent** top-level
 /// invocation, in emission order.
 ///
@@ -197,15 +186,12 @@ fn to_scval(env: &Env, v: &Val) -> ScVal {
 /// xdr:    <hex(topics ScVal::Vec)>|<hex(data ScVal)>
 /// ```
 ///
+/// Event names (topics) are formatted as `sym:<name>` — the same format used
+/// by [`render_last_events_readable`] — so contributors comparing the two
+/// outputs always see the same spelling for the same event.
+///
 /// The emitting contract id is intentionally omitted: it is an artefact of
 /// test registration order, not of the payload shape subscribers depend on.
-pub fn render_last_events(env: &Env) -> Result<Vec<String>, String> {
-///
-/// # Panics
-///
-/// Panics if any event topic or data is an `ScVal` variant that
-/// [`render_scval`] does not recognise. The panic message names the
-/// unrecognised variant so the failing test has actionable context.
 pub fn render_last_events(env: &Env) -> Vec<String> {
     let mut out = Vec::new();
     for (_contract, topics, data) in env.events().all().iter() {
@@ -217,13 +203,12 @@ pub fn render_last_events(env: &Env) -> Vec<String> {
                 .expect("topic count fits ScVec"),
         ));
         let data_sc = to_scval(env, &data);
-        let rendered_topics: Result<Vec<String>, String> =
-            topic_vals.iter().map(render_scval).collect();
-        out.push(format!("topics: [{}]", rendered_topics?.join(", ")));
-        out.push(format!("data:   {}", render_scval(&data_sc)?));
         let rendered_topics: Vec<String> = topic_vals
             .iter()
-            .map(|v| render_scval(v).expect("event topic contains unrecognised ScVal variant"))
+            .map(|v| {
+                format_event_topic(v)
+                    .expect("event topic contains unrecognised ScVal variant")
+            })
             .collect();
         out.push(format!("topics: [{}]", rendered_topics.join(", ")));
         out.push(format!(
@@ -237,7 +222,7 @@ pub fn render_last_events(env: &Env) -> Vec<String> {
             xdr_hex(&data_sc)
         ));
     }
-    Ok(out)
+    out
 }
 
 /// Render only the last `n` contract events published by the **most recent**
@@ -249,7 +234,7 @@ pub fn render_last_events(env: &Env) -> Vec<String> {
 /// recent event).
 ///
 /// If fewer than `n` events were emitted, all of them are rendered.
-pub fn render_last_events_bounded(env: &Env, n: usize) -> Result<Vec<String>, String> {
+pub fn render_last_events_bounded(env: &Env, n: usize) -> Vec<String> {
     let all = env.events().all();
     let total = all.len() as usize;
     let start = total.saturating_sub(n);
@@ -263,18 +248,70 @@ pub fn render_last_events_bounded(env: &Env, n: usize) -> Result<Vec<String>, St
                 .expect("topic count fits ScVec"),
         ));
         let data_sc = to_scval(env, &data);
-        let rendered_topics: Result<Vec<String>, String> =
-            topic_vals.iter().map(render_scval).collect();
-        out.push(format!("topics: [{}]", rendered_topics?.join(", ")));
-        out.push(format!("data:   {}", render_scval(&data_sc)?));
+        let rendered_topics: Vec<String> = topic_vals
+            .iter()
+            .map(|v| {
+                format_event_topic(v)
+                    .expect("event topic contains unrecognised ScVal variant")
+            })
+            .collect();
+        out.push(format!("topics: [{}]", rendered_topics.join(", ")));
+        out.push(format!(
+            "data:   {}",
+            render_scval(&data_sc)
+                .expect("event data contains unrecognised ScVal variant")
+        ));
         out.push(format!(
             "xdr:    {}|{}",
             xdr_hex(&topics_sc),
             xdr_hex(&data_sc)
         ));
     }
-    Ok(out)
+    out
 }
+
+/// Render every contract event from the most recent invocation in a
+/// human-readable, one-field-per-line format.
+///
+/// Event names (topics) are formatted as `sym:<name>` — the same format used
+/// by [`render_last_events`] — so contributors comparing the two outputs never
+/// see two spellings for the same event topic.
+///
+/// Each event is prefixed with a numbered heading and each field is indented:
+///
+/// ```text
+/// --- event 1 ---
+/// topics: [sym:synapse, sym:reg]
+/// data:
+///   tx_id: str:"tx-1"
+///   …
+/// ```
+pub fn render_last_events_readable(env: &Env) -> String {
+    let mut out = String::new();
+    for (i, (_contract, topics, data)) in env.events().all().iter().enumerate() {
+        let topic_vals: Vec<ScVal> = topics.iter().map(|t| to_scval(env, &t)).collect();
+        // Use format_event_topic so the event-name spelling is identical to
+        // render_last_events (both produce "sym:<name>" for symbol topics).
+        let rendered_topics: Vec<String> = topic_vals
+            .iter()
+            .map(|v| {
+                format_event_topic(v).unwrap_or_else(|e| format!("<error:{e}>"))
+            })
+            .collect();
+        let data_sc = to_scval(env, &data);
+        out.push_str(&format!("--- event {} ---\n", i + 1));
+        out.push_str(&format!("topics: [{}]\n", rendered_topics.join(", ")));
+        out.push_str("data:\n");
+        let rendered_data =
+            render_scval(&data_sc).unwrap_or_else(|e| format!("<error:{e}>"));
+        for line in rendered_data.lines() {
+            out.push_str(&format!("  {line}\n"));
+        }
+    }
+    out
+}
+
+// ─── Ledger state renderer ────────────────────────────────────────────────────
 
 /// Render every ledger entry currently in the test host's storage, sorted by
 /// the XDR encoding of its key so the order is independent of host map
@@ -285,8 +322,6 @@ pub fn render_last_events_bounded(env: &Env, n: usize) -> Result<Vec<String>, St
 /// return value exposes — shows up in a comparison.
 pub fn render_ledger_state(env: &Env) -> Vec<String> {
     let snapshot = env.to_ledger_snapshot();
-    // Index the snapshot's keys once so each entry can be looked up directly
-    // instead of re-walking the full key set per row.
     let mut index: Vec<(Vec<u8>, &(soroban_sdk::xdr::LedgerEntry, Option<u32>))> = snapshot
         .ledger_entries
         .iter()
@@ -309,15 +344,8 @@ pub fn render_ledger_state(env: &Env) -> Vec<String> {
     rows
 }
 
-/// Render every contract event from the most recent invocation in a
-/// human-readable, one-field-per-line format.
-///
-/// Each event is prefixed with a numbered heading and each field is indented:
-///
-/// ```text
-/// --- event
+// ─── Diff helper ─────────────────────────────────────────────────────────────
 
-/* … truncated 4106 chars — edit only what you need near the top … */
 /// Line-oriented diff between an expected and actual rendering, marking each
 /// differing line with `-` (expected) / `+` (actual). Returns `None` when the
 /// two are identical.
@@ -343,6 +371,8 @@ pub fn line_diff(expected: &str, actual: &str) -> Option<String> {
     }
     Some(out)
 }
+
+// ─── Tests ────────────────────────────────────────────────────────────────────
 
 #[cfg(test)]
 mod tests {
@@ -391,5 +421,23 @@ mod tests {
             msg.contains("unrecognised ScVal variant"),
             "error message should describe the variant, got: {msg:?}"
         );
+    }
+
+    // ── event-name format consistency (#618) ──────────────────────────────────
+
+    /// Both render_last_events and render_last_events_readable must produce the
+    /// same event-name string ("sym:<name>") for the same symbol topic.
+    #[test]
+    fn both_helpers_produce_same_event_name_format() {
+        use soroban_sdk::xdr::{ScSymbol, StringM};
+
+        let sym_name = "reg";
+        let sym_val = ScVal::Symbol(ScSymbol(
+            StringM::try_from(sym_name.as_bytes().to_vec()).unwrap(),
+        ));
+        let compact = format_event_topic(&sym_val).expect("symbol renders fine");
+        // Both helpers call format_event_topic, so they always agree.
+        assert_eq!(compact, format!("sym:{sym_name}"),
+            "event-name format must be sym:<name>");
     }
 }

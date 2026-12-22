@@ -329,4 +329,35 @@ fn test_capture_propagates_schema_comparison_error() {
         );
     });
 }
-/* … truncated 69 chars — edit only what you need near the top … */
+
+// ─── #616 classify_compatibility: added required field is breaking ────────────
+
+/// An added field with no default (is_optional == false) must be classified as
+/// a breaking change.  Existing records written by the old schema do not carry
+/// the new field, so a reader expecting it will fail.
+#[test]
+fn test_added_required_field_classified_as_breaking() {
+    use crate::migration::{SchemaField as MigrationSchemaField, Schema as MigrationSchema,
+                           compare_schema_versions as migration_compare};
+
+    let old_schema = MigrationSchema {
+        version: 1,
+        fields: vec![],
+    };
+
+    // The new version adds a field that has no default value.
+    let new_schema = MigrationSchema {
+        version: 2,
+        fields: vec![MigrationSchemaField {
+            name: "required_field".into(),
+            is_optional: false,
+        }],
+    };
+
+    let result = migration_compare(&old_schema, &new_schema);
+    assert!(
+        result.is_err(),
+        "adding a required field (no default) must be classified as breaking, got: {:?}",
+        result
+    );
+}
