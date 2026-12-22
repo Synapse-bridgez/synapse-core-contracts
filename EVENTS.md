@@ -44,7 +44,7 @@ any events restored by issues #32–#40.
 | `pause` | `paused: bool`, `by: Address` | `pause`, `unpause` | — |
 | `upgrade` | `version: u32`, `by: Address` | `upgrade` | — |
 | `batch_rej` | `batch_id: u64`, `error_code: u32` | `process_batch` | Emitted on the rejection path **before** `process_batch` returns the error; the success-path `batch` event shape is unchanged. |
-| `batch_processed` | `batch_id: u64`, `processed: u32`, `failed: u32` | `emit_batch_processed` | — |
+| `batch_processed` | `batch_id: u32`, `total_count: u32`, `tx_ids: Vec<Symbol>` | `emit_batch_processed` in `final_events.rs` | Emitted at the end of `process_batch` on the success path, after all per-item writes. Field order matches the tuple serialization in `final_events.rs`. |
 
 > **Note on ordering (issue #45):** the only entry point that publishes more
 > than one event is `complete_transaction`, which emits `status` followed by
@@ -58,9 +58,16 @@ any events restored by issues #32–#40.
 > event is unchanged.
 > **Note on `batch_processed` (issue #543):** the `batch_processed` payload is
 > emitted by `emit_batch_processed` in `final_events.rs`. Its fields, in exact
-> serialization order, are `batch_id: u64`, `processed: u32`, `failed: u32`.
+> serialization order, are `batch_id: u32`, `total_count: u32`, `tx_ids: Vec<Symbol>`.
+> Topics are `(symbol_short!("batch"), symbol_short!("process"))`.
 > The consumer guide (`docs/event-consumer-guide.md`) and
 > `event_conformance_manifest.toml` must agree with this row.
+>
+> **Conformance coverage:** `batch_processed` is listed in
+> `event_conformance_manifest.toml` under `[[events]]` with topic
+> `["batch", "process"]`. The manifest entry uses `total_count` / `tx_ids`
+> matching the `final_events.rs` implementation; the conformance test suite
+> covers this event.
 
 ## 3. Explicitly excluded topics
 
