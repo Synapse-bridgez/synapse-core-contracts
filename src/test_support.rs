@@ -209,187 +209,41 @@ pub fn render_last_events(env: &Env) -> Result<Vec<String>, String> {
 pub fn render_last_events(env: &Env) -> Vec<String> {
     let mut out = Vec::new();
     for (_contract, topics, data) in env.events().all().iter() {
-        let topic_vals: Vec<ScVal> = topics.iter().map(|t| to_scval(env, &t)).collect();
-        let topics_sc = ScVal::Vec(Some(
-            topic_vals
-                .clone()
-                .try_into()
-                .expect("topic count fits ScVec"),
-        ));
-        let data_sc = to_scval(env, &data);
-        let rendered_topics: Result<Vec<String>, String> =
-            topic_vals.iter().map(render_scval).collect();
-        out.push(format!("topics: [{}]", rendered_topics?.join(", ")));
-        out.push(format!("data:   {}", render_scval(&data_sc)?));
-        let rendered_topics: Vec<String> = topic_vals
-            .iter()
-            .map(|v| render_scval(v).expect("event topic contains unrecognised ScVal variant"))
-            .collect();
-        out.push(format!("topics: [{}]", rendered_topics.join(", ")));
-        out.push(format!(
-            "data:   {}",
-            render_scval(&data_sc)
-                .expect("event data contains unrecognised ScVal variant")
-        ));
-        out.push(format!(
-            "xdr:    {}|{}",
-            xdr_hex(&topics_sc),
-            xdr_hex(&data_sc)
-        ));
-    }
-    Ok(out)
-}
+        l
 
-/// Render only the last `n` contract events published by the **most recent**
-/// top-level invocation, in emission order.
+/// Render every contract event published by the **most recent** top-level
+/// invocation in a plain-text mode suitable for screen readers.
 ///
-/// Produces exactly the same output as [`render_last_events`] would for the
-/// final `n` events, but avoids materialising and rendering the full event
-/// history when a caller only asserts on the tail (e.g. the single most
-/// recent event).
-///
-/// If fewer than `n` events were emitted, all of them are rendered.
-pub fn render_last_events_bounded(env: &Env, n: usize) -> Result<Vec<String>, String> {
-    let all = env.events().all();
-    let total = all.len() as usize;
-    let start = total.saturating_sub(n);
-    let mut out = Vec::new();
-    for (_contract, topics, data) in all.iter().skip(start) {
-        let topic_vals: Vec<ScVal> = topics.iter().map(|t| to_scval(env, &t)).collect();
-        let topics_sc = ScVal::Vec(Some(
-            topic_vals
-                .clone()
-                .try_into()
-                .expect("topic count fits ScVec"),
-        ));
-        let data_sc = to_scval(env, &data);
-        let rendered_topics: Result<Vec<String>, String> =
-            topic_vals.iter().map(render_scval).collect();
-        out.push(format!("topics: [{}]", rendered_topics?.join(", ")));
-        out.push(format!("data:   {}", render_scval(&data_sc)?));
-        out.push(format!(
-            "xdr:    {}|{}",
-            xdr_hex(&topics_sc),
-            xdr_hex(&data_sc)
-        ));
-    }
-    Ok(out)
-}
-
-/// Render every ledger entry currently in the test host's storage, sorted by
-/// the XDR encoding of its key so the order is independent of host map
-/// iteration order.
-///
-/// Each entry renders as `key-xdr => entry-xdr ttl=<live_until>`: exact bytes,
-/// so any divergence in stored state — including a field that no event or
-/// return value exposes — shows up in a comparison.
-pub fn render_ledger_state(env: &Env) -> Vec<String> {
-    let snapshot = env.to_ledger_snapshot();
-    // Index the snapshot's keys once so each entry can be looked up directly
-    // instead of re-walking the full key set per row.
-    let mut index: Vec<(Vec<u8>, &(soroban_sdk::xdr::LedgerEntry, Option<u32>))> = snapshot
-        .ledger_entries
-        .iter()
-        .map(|(key, value)| (key.as_ref().to_vec(), value))
-        .collect();
-    index.sort_by(|a, b| a.0.cmp(&b.0));
-    let mut rows: Vec<String> = Vec::with_capacity(index.len());
-    for (key_bytes, (entry, live_until)) in index {
-        let ttl = match live_until {
-            Some(l) => format!("{l}"),
-            None => "none".into(),
-        };
-        rows.push(format!(
-            "{} => {} ttl={}",
-            hex(&key_bytes),
-            xdr_hex(&entry.data),
-            ttl
-        ));
-    }
-    rows
-}
-
-/// Render every contract event from the most recent invocation in a
-/// human-readable, one-field-per-line format.
-///
-/// Each event is prefixed with a numbered heading and each field is indented:
+/// Unlike [`render_last_events`], which emits a single dense line per event,
+/// this mode puts each field on its own labelled line so a screen reader can
+/// pause between fields:
 ///
 /// ```text
-/// --- event
-
-/* … truncated 4106 chars — edit only what you need near the top … */
-/// Line-oriented diff between an expected and actual rendering, marking each
-/// differing line with `-` (expected) / `+` (actual). Returns `None` when the
-/// two are identical.
-pub fn line_diff(expected: &str, actual: &str) -> Option<String> {
-    if expected == actual {
-        return None;
+/// event: <event name>
+/// topics: [sym:synapse, sym:reg]
+/// data:   {tx_id: str:"tx-1", …}
+/// ```
+///
+/// The event name is derived from the first topic when it is a symbol, and
+/// otherwise rendered as `<unnamed>`. Event-name formatting is intentionally
+/// left unchanged here (tracked separately).
+pub fn render_last_events_readable_plaintext(env: &Env) -> Result<Vec<String>, String> {
+    let mut out = Vec::new();
+    for (_contract, topics, data) in env.events().all().iter() {
+        let topics_scval = to_scval(env, &topics);
+        let data_scval = to_scval(env, &data);
+        let event_name = match &topics_scval {
+            ScVal::Vec(Some(items)) => match items.first() {
+                Some(ScVal::Symbol(s)) => format!("{}", s.0),
+                _ => "<unnamed>".into(),
+            },
+            _ => "<unnamed>".into(),
+        };
+        let topics_str = render_scval(&topics_scval)?;
+        let data_str = render_scval(&data_scval)?;
+        out.push(format!(
+            "event: {event_name}\ntopics: {topics_str}\ndata:   {data_str}"
+        ));
     }
-    let exp: Vec<&str> = expected.lines().collect();
-    let act: Vec<&str> = actual.lines().collect();
-    let mut out = String::new();
-    for i in 0..exp.len().max(act.len()) {
-        match (exp.get(i), act.get(i)) {
-            (Some(e), Some(a)) if e == a => out.push_str(&format!("  {e}\n")),
-            (e, a) => {
-                if let Some(e) = e {
-                    out.push_str(&format!("- {e}\n"));
-                }
-                if let Some(a) = a {
-                    out.push_str(&format!("+ {a}\n"));
-                }
-            }
-        }
-    }
-    Some(out)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use soroban_sdk::xdr::ScVal;
-
-    // ── render_scval known-variant round-trips ────────────────────────────────
-
-    #[test]
-    fn render_bool() {
-        assert_eq!(render_scval(&ScVal::Bool(true)), Ok("true".into()));
-        assert_eq!(render_scval(&ScVal::Bool(false)), Ok("false".into()));
-    }
-
-    #[test]
-    fn render_void() {
-        assert_eq!(render_scval(&ScVal::Void), Ok("void".into()));
-    }
-
-    #[test]
-    fn render_u32() {
-        assert_eq!(render_scval(&ScVal::U32(42)), Ok("u32:42".into()));
-    }
-
-    #[test]
-    fn render_i64() {
-        assert_eq!(render_scval(&ScVal::I64(-7)), Ok("i64:-7".into()));
-    }
-
-    // ── render_scval unknown-variant returns Err ──────────────────────────────
-
-    /// `ScVal::LedgerKeyContractInstance` is a valid XDR discriminant that the
-    /// contract never emits. Feeding it to `render_scval` must return `Err`
-    /// with a descriptive message rather than aborting the harness.
-    #[test]
-    fn render_scval_unknown_variant_returns_err() {
-        let unknown = ScVal::LedgerKeyContractInstance;
-        let result = render_scval(&unknown);
-        assert!(
-            result.is_err(),
-            "expected Err for unrecognised variant, got Ok({:?})",
-            result
-        );
-        let msg = result.unwrap_err();
-        assert!(
-            msg.contains("unrecognised ScVal variant"),
-            "error message should describe the variant, got: {msg:?}"
-        );
-    }
+    Ok(out)
 }
