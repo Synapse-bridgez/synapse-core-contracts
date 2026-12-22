@@ -47,13 +47,28 @@ a="$trace_dir/release.trace"
 b="$trace_dir/release-with-logs.trace"
 echo "── comparing $(grep -c '^#' "$a") recorded invocations"
 
-if diff -u --label release "$a" --label release-with-logs "$b"; then
+# Collect differing keys (lines present in only one trace, or with differing
+# values) and print one labelled line per key, sorted for stable diffs.
+diff_keys=$(diff --unchanged-line-format='' \
+  --old-line-format='%L' --new-line-format='%L' "$a" "$b" \
+  | sed -E 's/^[+-]//' | sort -u || true)
+
+if [[ -z "$diff_keys" ]]; then
   if [[ "$mode" == "self-test" ]]; then
     echo "SELF-TEST FAILED: the injected debug_assertions divergence was not detected." >&2
     exit 1
   fi
   echo "OK: release and release-with-logs behave identically."
 else
+  echo "── differing keys (grouped by source file):"
+  while IFS= read -r key; do
+    [[ -z "$key" ]] && continue
+    va=$(grep -F -- "$key" "$a" | head -n1 || true)
+    vb=$(grep -F -- "$key" "$b" | head -n1 || true)
+    echo "  key: $key"
+    echo "    $a: ${va:-<missing>}"
+    echo "    $b: ${vb:-<missing>}"
+  done <<< "$diff_keys"
   if [[ "$mode" == "self-test" ]]; then
     echo "SELF-TEST OK: the injected divergence was detected (diff above is expected)."
     exit 0

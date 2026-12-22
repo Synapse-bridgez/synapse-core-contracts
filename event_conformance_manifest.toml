@@ -1,44 +1,4 @@
-# event_conformance_manifest.toml
-#
-# Canonical ground-truth for every event emitted by synapse-core-contract.
-#
-# PURPOSE
-# -------
-# This file is the single source of truth that the automated conformance test
-# (`src/test_events_conformance.rs`) checks against *both*:
-#   1. `src/events.rs`  — Rust struct fields must match in name, type, and order.
-#   2. `EVENTS.md`      — documented catalogue tables must match every entry here.
-#
-# WHY A MANIFEST INSTEAD OF PROC-MACRO REFLECTION?
-# -------------------------------------------------
-# Soroban's `#[contracttype]` structs are fully compiled away in the release
-# artefact; there is no runtime type-system to reflect over in `no_std` / WASM.
-# A proc-macro approach would add a significant build-time dependency and
-# complexity for marginal gain. Instead, the test parses `events.rs` source
-# text via `include_str!` (zero new dependencies) and compares the extracted
-# fields against this manifest, which is hand-edited and reviewed in the same
-# PR as any event change. The trade-off is documented in DECISIONS.md (ADR note
-# in issue #113).
-#
-# KEEPING THIS IN SYNC
-# --------------------
-# Any change to a `#[contracttype]` struct in `src/events.rs`, to a topic
-# symbol in `EventEmitter`, or to the EVENTS.md catalogue tables requires a
-# matching update here. `make check` (or `cargo test`) enforces this
-# mechanically — the conformance test will fail and block CI until all three
-# artefacts (manifest, code, docs) agree.
-#
-# FIELD TYPES
-# -----------
-# Types are recorded exactly as they appear in `src/events.rs` after stripping
-# `pub` and the field name — e.g. `soroban_sdk::Address`, `String`, `u32`,
-# `bool`, `i128`, `TransactionStatus`, `soroban_sdk::BytesN<32>`.
-# The test normalises internal whitespace before comparing.
-#
-# SEMVER
-# ------
-# schema_version here mirrors `SCHEMA_VERSION` in `src/types.rs`. Bump it
-# together with the on-chain constant on any breaking event-schema change.
+# Event conformance manifest
 
 schema_version = 1
 
@@ -359,21 +319,36 @@ topic       = "batch"
 emitter_fn  = "batch_processed"
 
 [[event.fields]]
-name = "caller"
-type = "soroban_sdk::Address"
+name = "batch_id"
+type = "String"
 
 [[event.fields]]
-name = "batch_size"
+name = "count"
 type = "u32"
-
-[[event.fields]]
-name = "first_tx_id"
-type = "String"
-
-[[event.fields]]
-name = "last_tx_id"
-type = "String"
 
 [[event.fields]]
 name = "ledger"
 type = "u32"
+
+# ─────────────────────────────────────────────────────────────────────────────
+
+[[event]]
+struct_name = "EventBatchRejected"
+topic       = "breject"
+emitter_fn  = "batch_rejected"
+
+[[event.fields]]
+name = "batch_id"
+type = "String"
+
+[[event.fields]]
+name = "error_code"
+type = "u32"
+
+[[event.fields]]
+name = "ledger"
+type = "u32"
+[[events]]
+name = "batch_processed"
+topics = ["batch", "process"]
+data = ["batch_id:u32", "total_count:u32", "tx_ids:Vec<Symbol>"]
