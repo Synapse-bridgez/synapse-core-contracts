@@ -109,8 +109,16 @@ fn to_scval(env: &Env, v: &Val) -> ScVal {
 /// xdr:    <hex(topics ScVal::Vec)>|<hex(data ScVal)>
 /// ```
 ///
+/// Both a human-readable form (topics and data lines) and the raw XDR bytes
+/// as hex (the `xdr:` line) are included in every event's output.
+/// Use this function when you need the complete, canonical rendering for
+/// snapshot comparison or profile-diff tracing.
+///
 /// The emitting contract id is intentionally omitted: it is an artefact of
 /// test registration order, not of the payload shape subscribers depend on.
+///
+/// See also [`render_last_events_readable`] for a view that delegates here
+/// and makes the "readable + XDR" contract explicit at every call site.
 pub fn render_last_events(env: &Env) -> Vec<String> {
     let mut out = Vec::new();
     for (_contract, topics, data) in env.events().all().iter() {
@@ -132,6 +140,21 @@ pub fn render_last_events(env: &Env) -> Vec<String> {
         ));
     }
     out
+}
+
+/// Canonical alias for [`render_last_events`].
+///
+/// Both functions produce the same output: readable topics/data lines
+/// followed by the raw `xdr:` line for each event. This alias exists so
+/// call sites that only care about the human-readable portion can be
+/// written with a name that makes their intent obvious, without
+/// introducing a second implementation that could drift.
+///
+/// Prefer [`render_last_events`] in snapshot and diff contexts where the
+/// XDR bytes are part of the contract; use this alias where the caller
+/// explicitly wants to signal "I am reading events for human inspection."
+pub fn render_last_events_readable(env: &Env) -> Vec<String> {
+    render_last_events(env)
 }
 
 /// Render every ledger entry currently in the test host's storage, sorted by
