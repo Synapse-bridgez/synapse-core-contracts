@@ -1,100 +1,53 @@
-//! Shared role-based access-control helpers.
+//! # Admin
 //!
-//! Every admin-gated entry point delegates here instead of reimplementing its
-//! own `require_auth()` logic. One helper per *shape* of check:
+//! Role-based access control helpers.  The contract has two privileged roles:
 //!
-//! - [`require_admin`] — admin only.
-//! - [`require_relay_or_admin`] — relay signer or admin.
-//! - [`require_pending_admin`] — the two-step admin transfer's pending admin.
-//! - [`require_guardian`] — the emergency guardian (ADR-0004).
+//! | Role          | Storage key       | Capabilities                              |
+//! |---------------|-------------------|-------------------------------------------|
+//! | `admin`       | `StorageKey::Admin`       | Propose/accept admin transfer, rotate relay signer, pause/unpause, upgrade / `propose_upgrade` / `finalize_upgrade` / `cancel_upgrade` / `rollback_upgrade` / `upgrade_and_migrate`, schema-range + delay config; also permitted to drive status transitions |
+//! | `relay_signer`| `StorageKey::RelaySigner` | Register callbacks, drive status transitions |
 //!
-//! The helpers take already-loaded [`Address`] values so they carry no
-//! storage-tier assumptions; callers read the stored identities via
-//! `storage.rs` and pass them in. Ordering is preserved: the caller is
-//! authenticated first (`require_auth()`), then compared against the stored
-//! identity, so an unauthenticated caller fails at the SDK boundary and an
-//! authenticated-but-wrong caller fails with
-//! [`ContractError::NotAuthorized`].
+//! Both roles are initialised once and can be rotated by the admin.
 
 use soroban_sdk::{Address, Env};
 
-use crate::errors::ContractError;
+use crate::storage::StorageClient;
+use crate::types::ContractError;
 
-/// Requires that `caller` is the stored `admin`.
-///
-/// Authenticates `caller` via `require_auth()` and then compares it against
-/// `admin`. Returns [`ContractError::NotAuthorized`] when the caller is
-/// authenticated but is not the admin.
-pub fn require_admin(env: &Env, caller: &Address, admin: &Address) -> Result<(), ContractError> {
-    caller.require_auth();
-    if caller != admin {
-        return Err(ContractError::NotAuthorized);
-    }
-    let _ = env;
-    Ok(())
-}
+pub struct AdminClient;
 
-/// Requires that `caller` is either the stored `relay_signer` or the `admin`.
-///
-/// Authenticates `caller` exactly once via `require_auth()`, then accepts the
-/// call if the caller matches either identity. A caller that is both admin and
-/// relay signer passes exactly once. Returns [`ContractError::NotAuthorized`]
-/// when the caller is authenticated but matches neither identity.
-pub fn require_relay_or_admin(
-    env: &Env,
-    caller: &Address,
-    admin: &Address,
-    relay_signer: &Address,
-) -> Result<(), ContractError> {
-    caller.require_auth();
-    if caller != admin && caller != relay_signer {
-        return Err(ContractError::NotAuthorized);
+impl AdminClient {
+    /// Require the calling transaction to be authorised by the current admin.
+    ///
+    /// Returns `Err(ContractError::Unauthorised)` when auth fails.
+    pub fn require_admin(env: &Env) -> Result<Address, ContractError> {
+        let admin = StorageClient::get_admin(env)?;
+        admin.require_auth();
+        Ok(admin)
     }
-    let _ = env;
-    Ok(())
-}
 
-/// Requires that `caller` is the stored `pending_admin`.
-///
-/// Used by the two-step admin transfer's accept step. Authenticates `caller`
-/// via `require_auth()` and then compares it against `pending_admin`. Returns
-/// [`ContractError::NotAuthorized`] when the caller is authenticated but is not
-/// the pending admin.
-pub fn require_pending_admin(
-    env: &Env,
-    caller: &Address,
-    pending_admin: &Address,
-) -> Result<(), ContractError> {
-    caller.require_auth();
-    if caller != pending_admin {
-        return Err(ContractError::NotAuthorized);
+    /// Assert that `caller` is either the admin or the trusted relay signer.
+    ///
+    /// Used by status-transition methods which are callable by both roles.
+    pub fn assert_is_relay_or_admin(env: &Env, caller: &Address) -> Result<(), ContractError> {
+        let admin = StorageClient::get_admin(env)?;
+        let relay = StorageClient::get_relay_signer(env)?;
+        if caller != &admin && caller != &relay {
+            return Err(ContractError::Unauthorised);
+        }
+        caller.require_auth();
+        Ok(())
     }
-    let _ = env;
-    Ok(())
-}
 
-/// Requires that `caller` is the stored emergency `guardian`.
-///
-/// Used by the guardian emergency admin revocation entry point described in
-/// `docs/adr/0004-guardian-emergency-admin-revocation.md`. Authenticates
-/// `caller` via `require_auth()` and then compares it against `guardian`.
-/// Returns [`ContractError::NotAuthorized`] when the caller is authenticated
-/// but is not the guardian.
-///
-/// The guardian role is deliberately narrow: it can only *revoke/replace* the
-/// admin in an emergency, never grant itself unrelated admin powers. This
-/// helper only proves the caller is the guardian; the entry point that uses it
-/// is responsible for restricting the action to revocation.
-pub fn require_guardian(
-    env: &Env,
-    caller: &Address,
-    guardian: &Address,
-) -> Result<(), ContractError> {
-    caller.require_auth();
-    if caller != guardian {
-        return Err(ContractError::NotAuthorized);
+    /// Assert that `caller` is specifically the relay signer (not the admin).
+    ///
+    /// Used by `batch_register_callback` — only the relay may ingest callbacks.
+    pub fn require_relay_signer(env: &Env, caller: &Address) -> Result<(), ContractError> {
+        let relay = StorageClient::get_relay_signer(env)?;
+        if caller != &relay {
+            return Err(ContractError::NotRelaySigner);
+        }
+        caller.require_auth();
+        Ok(())
     }
-    let _ = env;
-    Ok(())
-}
 }

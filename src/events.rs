@@ -1,406 +1,641 @@
-//! Event definitions and emission helpers for the contract.
+//! # Events
 //!
-//! Events are emitted with a stable topic so off-chain indexers can filter
-//! reliably. The `init` topic is emitted exactly once by
-//! `initialize(admin, relay_signer)`.
+//! Every state transition the contract makes is announced via a typed event
+//! so that downstream subscribers (Phase 2 Swap Engine, Phase 3 Cross-Chain
+//! Bridge, off-chain indexers) can react without polling.
 //!
-//! The `upgrade` topic is emitted by the admin-gated `upgrade()`
-//! entry point after a successful WASM swap (see `DECISIONS.md` §5).
+//! ## Event schema convention
 //!
-//! The `guardian_revoke` topic is emitted by the guardian emergency admin
-//! revocation entry point described in
-//! `docs/adr/0004-guardian-emergency-admin-revocation.md`. It is deliberately
-//! distinct from the normal `propose_admin`/`accept_admin` transfer events so
-//! downstream monitoring can tell a planned handoff apart from an emergency
-//! revocation.
+//! Each event is emitted as:
+//! ```text
+//! topics: [Symbol("synapse"), Symbol("<event_name>")]
+//! data:   <typed contracttype struct>
+//! ```
 //!
-//! Relay signer rotation events are emitted under the `relay` topic and mirror
-//! the schema in `EVENTS.md`; keep them in sync.
+//! This two-topic convention is consistent with the Stellar Asset Contract
+//! standard and makes event filtering straightforward in Horizon / RPC queries.
 //!
-//! Events are emitted via `env.events().publish(...)`. Ordering matters for
-//! consumers that rely on a specific sequence (e.g. `complete_transaction`
-//! guarantees "status then done", and `set_forwarding_route` guarantees the
-//! forwarding-intent event fires strictly last).
-//!
-//! Transaction failure events are emitted under the `fail` topic. This is
-//! deliberately distinct from the `cancel` topic: `fail` means "the anchor
-//! genuinely failed", while `cancel` means "someone decided to stop this".
-//!
-//! Transaction registration events are emitted under the `reg` topic by
-//! `register_callback`; the payload is the newly allocated `tx_id`.
-//!
-//! Transaction cancellation events are emitted under the `cancel` topic by
-//! `cancel_transaction`. The payload is an [`EventTransactionCancelled`]
-//! carrying the `tx_id` and the human-readable cancellation reason. `cancel`
-//! is a terminal branch alongside `fail` (see README's lifecycle diagram) and
-//! is deliberately kept separate so indexers can distinguish an operator
-//! decision from an anchor failure.
-//!
-//! # Guaranteed multi-event emission order
-//!
-//! Several entry points emit more than one event per invocation. For those
-//! entry points the relative order of the emitted events is a documented,
-//! tested guarantee (see `EVENTS.md`). The helpers in this module are the
-//! single source of truth for those orderings: they publish events in a fixed
-//! sequence so the guarantee is enforced at the source rather than relying on
-//! call-site discipline.
-//!
-//! In particular, `complete_transaction` emits `status` **then** `done`; see
-//! [`emit_status_then_done`].
-//!
-//! The `guardian_revoke` topic is emitted by the guardian emergency admin
-//! revocation entry point described in
-//! `docs/adr/0004-guardian-emergency-admin-revocation.md`. It is deliberately
-//! distinct from the normal `propose_admin`/`accept_admin` transfer events so
-//! downstream monitoring can tell a planned handoff apart from an emergency
-//! revocation.
-//!
-//! Relay signer rotation events are emitted under the `relay` topic and mirror
-//! the schema in `EVENTS.md`; keep them in sync.
+//! **Public API:** topic names, payload fields/types/order, and multi-event
+//! emission order are versioned for Phase 2 / Phase 3 subscribers. See
+//! [`EVENTS.md`](../EVENTS.md) (catalogue + semver) and
+//! [`CHANGELOG.md`](../CHANGELOG.md#event-schema).
 
-use soroban_sdk::{contracttype, symbol_short, Address, BytesN, Env, String, Symbol};
+use soroban_sdk::{contracttype, symbol_short, Env, String};
 
-/// Topic symbol for the contract-initialized event ("init" per README).
-pub const TOPIC_INIT: Symbol = symbol_short!("init");
+use crate::types::TransactionStatus;
 
-/// Topic symbol used for contract-upgrade events.
-pub const UPGRADE_TOPIC: Symbol = symbol_short!("upgrade");
+// ─── Event data structs ───────────────────────────────────────────────────────
 
-/// Topic symbol used for guardian emergency admin revocation events.
-pub const GUARDIAN_REVOKE_TOPIC: Symbol = symbol_short!("guardian_revoke");
-
-/// Topic symbol used for
-
-use soroban_sdk::{contracttype, symbol_short, Address, BytesN, Env, String, Symbol};
-
-/// Topic symbol for the contract-initialized event ("init" per README).
-pub const TOPIC_INIT: Symbol = symbol_short!("init");
-
-/// Topic symbol used for contract-upgrade events.
-pub const UPGRADE_TOPIC: Symbol = symbol_short!("upgrade");
-
-/// Topic symbol used for guardian emergency admin revocation events.
-pub const GUARDIAN_REVOKE_TOPIC: Symbol = symbol_short!("guardian_revoke");
-
-/// Topic symbol used for relay-related events (matches the "relay" topic in
-/// `EVENTS.md`).
-pub const RELAY_TOPIC: Symbol = symbol_short!("relay");
-
-/// Topic used for forwarding-intent events emitted by `set_forwarding_route`.
-pub const FORWARDING_INTENT: Symbol = symbol_short!("fwd_intent");
-
-/// Topic used for collateral-bonded events emitted by `bond_collateral`.
-pub const COLLATERAL_BONDED: Symbol = symbol_short!("bonded");
-
-/// Topic used for collateral-unbonded events emitted by `unbond_collateral`.
-pub const COLLATERAL_UNBONDED: Symbol = symbol_short!("unbonded");
-
-/// Topic used for unbond-claimed events emitted by `claim_unbond`.
-pub const UNBOND_CLAIMED: Symbol = symbol_short!("claimed");
-
-/// Topic symbol used for transaction failure events.
-///
-/// Emitted by `fail_transaction` when an anchor genuinely fails. This is
-/// deliberately distinct from the `cancel` topic: `fail` means "the anchor
-/// genuinely failed", while `cancel` means "someone decided to stop this".
-pub const FAIL_TOPIC: Symbol = symbol_short!("fail");
-
-/// Topic symbol used for transaction cancellation events.
-///
-/// Emitted by `cancel_transaction` when an operator stops a `Pending` or
-/// `Processing` transaction. Deliberately distinct from [`FAIL_TOPIC`].
-pub const CANCEL_TOPIC: Symbol = symbol_short!("cancel");
-
-/// Topic symbol used for transaction registration events.
-///
-/// Emitted by `register_callback` on success (README's live-emitters list).
-pub const REG_TOPIC: Symbol = symbol_short!("reg");
-
-/// Topic symbol for the `status` event.
-pub const TOPIC_STATUS: &str = "status";
-/// Topic symbol for the `done` event.
-pub const TOPIC_DONE: &str = "done";
-
-/// Payload emitted when the contract is initialized for the first time.
+/// Emitted by [`SynapseCoreContract::initialize`].
 #[contracttype]
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct EventContractInitialized {
-    /// The admin address stored during initialization.
-    pub admin: Address,
-    /// The relay signer address stored during initialization.
-    pub relay_signer: Address,
+pub struct EventInitialised {
+    pub admin: soroban_sdk::Address,
+    pub relay_signer: soroban_sdk::Address,
+    pub ledger: u32,
 }
 
-/// Payload emitted when the contract WASM is upgraded in place.
-///
-/// `new_wasm_hash` is the hash of the freshly installed WASM and
-/// `schema_version` is the live schema version the upgrade was validated
-/// against.
+/// Emitted by [`SynapseCoreContract::register_callback`] when a new
+/// [`Transaction`] is persisted for the first time.
 #[contracttype]
-#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct EventTransactionRegistered {
+    pub tx_id: String,
+    pub stellar_account: String,
+    pub amount: i128,
+    pub asset_code: String,
+    pub anchor_transaction_id: String,
+    pub ledger: u32,
+}
+
+/// Emitted exactly once by [`SynapseCoreContract::batch_register_callback`],
+/// after every per-item [`EventTransactionRegistered`] of that batch.
+#[contracttype]
+pub struct EventBatchProcessed {
+    pub caller: soroban_sdk::Address,
+    pub batch_size: u32,
+    pub first_tx_id: String,
+    pub last_tx_id: String,
+    pub ledger: u32,
+}
+
+/// Emitted on every status change driven by [`SynapseCoreContract::start_processing`],
+/// [`SynapseCoreContract::complete_transaction`], or
+/// [`SynapseCoreContract::fail_transaction`].
+///
+/// Phase 2 listens for `new_status == Completed` to trigger the swap flow.
+/// Phase 3 listens for `new_status == Completed` after the swap to initiate bridging.
+#[contracttype]
+pub struct EventStatusChanged {
+    pub tx_id: String,
+    pub old_status: TransactionStatus,
+    pub new_status: TransactionStatus,
+    pub ledger: u32,
+}
+
+/// Emitted when a transaction reaches terminal state `Completed`.
+/// Carries the confirmed Stellar transaction hash for downstream verification.
+#[contracttype]
+pub struct EventTransactionCompleted {
+    pub tx_id: String,
+    pub stellar_tx_hash: String,
+    pub ledger: u32,
+}
+
+/// Emitted when a transaction reaches terminal state `Failed`.
+#[contracttype]
+pub struct EventTransactionFailed {
+    pub tx_id: String,
+    pub reason: String,
+    pub ledger: u32,
+}
+
+/// Emitted when the admin role is transferred.
+#[contracttype]
+pub struct EventAdminTransferred {
+    pub old_admin: soroban_sdk::Address,
+    pub new_admin: soroban_sdk::Address,
+    pub ledger: u32,
+}
+
+/// Emitted by [`SynapseCoreContract::propose_admin`] when a new admin is
+/// nominated. The transfer is not yet effective at this point — see
+/// [`EventAdminTransferred`], emitted only once the nominee itself calls
+/// `accept_admin` (two-step transfer, `THREAT_MODEL.md` finding F-03).
+#[contracttype]
+pub struct EventAdminTransferProposed {
+    pub current_admin: soroban_sdk::Address,
+    pub proposed_admin: soroban_sdk::Address,
+    pub ledger: u32,
+}
+
+/// Emitted when the trusted relay signer is rotated.
+///
+/// Relay-signer compromise lets an attacker register forged callbacks and
+/// drive the lifecycle state machine, so off-chain monitoring subscribes to
+/// this the same way it does [`EventAdminTransferred`].
+#[contracttype]
+pub struct EventRelaySignerRotated {
+    pub old_signer: soroban_sdk::Address,
+    pub new_signer: soroban_sdk::Address,
+    pub ledger: u32,
+}
+
+/// Emitted by [`SynapseCoreContract::upgrade`] when the contract WASM is
+/// replaced in-place.
+///
+/// Downstream indexers and monitoring tooling subscribe to this to detect
+/// unexpected upgrades (potential admin-key compromise).
+#[contracttype]
 pub struct EventContractUpgraded {
-    pub new_wasm_hash: BytesN<32>,
+    /// Admin that authorised the upgrade.
+    pub admin: soroban_sdk::Address,
+    /// The new WASM hash (SHA-256 of the deployed `.wasm`).
+    pub new_wasm_hash: soroban_sdk::BytesN<32>,
+    pub ledger: u32,
+    /// The on-chain schema version that `expected_schema_version` was
+    /// checked against before this upgrade proceeded (`THREAT_MODEL.md`
+    /// finding F-04). Additive trailing field — see EVENTS.md semver policy.
     pub schema_version: u32,
 }
 
-/// Payload emitted when a guardian revokes a compromised admin.
+/// Emitted by [`SynapseCoreContract::pause`] / [`SynapseCoreContract::unpause`]
+/// whenever the emergency circuit breaker is toggled.
 ///
-/// `guardian` is the guardian that triggered the revocation, `revoked_admin`
-/// is the admin that was removed, and `new_admin` is the replacement admin
-/// that takes effect immediately.
+/// Off-chain incident-response tooling subscribes to this so a pause is
+/// observable on-chain the moment it happens.
 #[contracttype]
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct EventGuardianAdminRevoked {
-    pub guardian: Address,
-    pub revoked_admin: Address,
-    pub new_admin: Address,
+pub struct EventPauseToggled {
+    /// New pause state: `true` = paused, `false` = unpaused.
+    pub paused: bool,
+    /// Admin address that performed the toggle.
+    pub admin: soroban_sdk::Address,
+    pub ledger: u32,
 }
 
-/// Payload emitted when the relay signer is rotated.
+// ─── Wave 2 event data structs ────────────────────────────────────────────────
+
+// ── Param Registry (#146) ──────────────────────────────────────────────────────
+
+/// Emitted by [`SynapseCoreContract::set_param`] when a parameter value is set
+/// or updated by the admin.
 #[contracttype]
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct EventRelaySignerRotated {
-    /// The relay signer that was active before the rotation.
-    pub old_signer: Address,
-    /// The relay signer that is active after the rotation.
-    pub new_signer: Address,
+pub struct EventParamSet {
+    /// Name of the parameter.
+    pub name: String,
+    /// New value.
+    pub value: i128,
+    /// Admin that set the value.
+    pub admin: soroban_sdk::Address,
+    pub ledger: u32,
 }
 
-/// Payload emitted when a transaction is cancelled.
-///
-/// `tx_id` identifies the cancelled transaction and `reason` is the
-/// human-readable justification supplied by the caller. The reason is
-/// validated against the string-length cap before this event is emitted.
+// ── Collateral Bonding (#143) ──────────────────────────────────────────────────
+
+/// Emitted by [`SynapseCoreContract::bond_collateral`] when a relay signer
+/// increases their bonded collateral.
 #[contracttype]
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct EventTransactionCancelled {
-    pub tx_id: u64,
+pub struct EventBonded {
+    /// The relay signer address that bonded.
+    pub signer: soroban_sdk::Address,
+    /// Amount added in this call (not the total).
+    pub amount: i128,
+    /// New total bonded amount after this call.
+    pub total: i128,
+    pub ledger: u32,
+}
+
+/// Emitted by [`SynapseCoreContract::unbond_collateral`] when a relay signer
+/// requests an unbond (starts the unbonding delay).
+#[contracttype]
+pub struct EventUnbondRequested {
+    pub signer: soroban_sdk::Address,
+    /// Amount requested to unbond.
+    pub amount: i128,
+    /// Ledger at which `claim_unbond` will become callable.
+    pub claimable_at_ledger: u32,
+    pub ledger: u32,
+}
+
+/// Emitted by [`SynapseCoreContract::claim_unbond`] when a relay signer
+/// successfully claims their unbonded collateral after the delay elapses.
+#[contracttype]
+pub struct EventUnbondClaimed {
+    pub signer: soroban_sdk::Address,
+    /// Amount claimed/released.
+    pub amount: i128,
+    pub ledger: u32,
+}
+
+// ── Slashing (#144) ────────────────────────────────────────────────────────────
+
+/// Emitted by [`SynapseCoreContract::slash_signer`] when a relay signer is
+/// slashed for on-chain-provable misbehaviour.
+#[contracttype]
+pub struct EventSlashed {
+    /// The signer that was slashed.
+    pub signer: soroban_sdk::Address,
+    /// Amount slashed (burned / redirected).
+    pub slashed_amount: i128,
+    /// Remaining bonded amount after slashing.
+    pub remaining_bond: i128,
+    /// The `transaction_id` from the conflicting-callback evidence.
+    pub evidence_tx_id: String,
+    /// Admin (or guardian) that triggered the slash.
+    pub caller: soroban_sdk::Address,
+    pub ledger: u32,
+}
+
+// ── Disputes (#112) ────────────────────────────────────────────────────────────
+
+/// Emitted when a dispute is raised against a transaction.
+///
+/// Subscribers correlate this with the following [`EventDisputeResolved`] for
+/// the same `tx_id` to reconstruct the full dispute lifecycle.
+#[contracttype]
+pub struct EventDisputeRaised {
+    /// The transaction ID under dispute — shared with [`EventDisputeResolved`]
+    /// as the correlation key.
+    pub tx_id: String,
+    /// Short human-readable reason code supplied by the caller
+    /// (e.g. `"amount_mismatch"`, `"missing_settlement"`).
     pub reason: String,
+    /// Address that raised the dispute (relay signer or admin).
+    pub caller: soroban_sdk::Address,
+    pub ledger: u32,
 }
 
-/// Payload for a forwarding-intent event.
+/// Emitted when a raised dispute is resolved.
 ///
-/// Emitted strictly last by `set_forwarding_route` so downstream consumers
-/// (future Phase 2/3 pollers) can rely on it being the final event of the call.
+/// Subscribers correlate this with the preceding [`EventDisputeRaised`] for
+/// the same `tx_id` to reconstruct the full dispute lifecycle.
+///
+/// # `upheld` semantics
+///
+/// * `upheld = true`  — The dispute is **upheld**: the transaction is
+///   considered invalid and the outcome is **reverted to `Failed`**.
+///   Downstream systems (support tooling, audit logs) should treat this as
+///   a terminal failure equivalent to [`EventTransactionFailed`].
+///
+/// * `upheld = false` — The dispute is **rejected**: the original outcome
+///   stands and the transaction is **returned to `Completed`**.
+///   Downstream systems should resume treating the transaction as settled.
 #[contracttype]
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct ForwardingIntent {
-    /// The transaction id the forwarding route was set for.
-    pub tx_id: BytesN<32>,
-    /// The caller that set the route (relay or admin).
-    pub caller: Address,
+pub struct EventDisputeResolved {
+    /// The transaction ID — shared correlation key with [`EventDisputeRaised`].
+    pub tx_id: String,
+    /// Whether the dispute was upheld (`true` → reverted to `Failed`) or
+    /// rejected (`false` → returned to `Completed`). See doc-comment above
+    /// for the full semantics.
+    pub upheld: bool,
+    /// Address that resolved the dispute (admin only).
+    pub caller: soroban_sdk::Address,
+    pub ledger: u32,
 }
 
-/// Emit the `EventContractInitialized` event under the "init" topic.
-///
-/// Called exactly once from `initialize`; the one-time-init guard in the
-/// contract ensures this emitter is never reached on a second call.
-pub fn emit_contract_initialized(env: &Env, admin: Address, relay_signer: Address) {
-    let event = EventContractInitialized {
-        admin,
-        relay_signer,
-    };
-    env.events().publish((TOPIC_INIT,), event);
+// ── Anchor Rebate (#145) ────────────────────────────────────────────────────────
+
+/// Emitted by [`SynapseCoreContract::set_anchor_tier`] when the admin sets or
+/// updates an anchor's rebate tier.
+#[contracttype]
+pub struct EventAnchorTierSet {
+    pub anchor: soroban_sdk::Address,
+    /// Rebate in basis points (`0–10_000`).
+    pub rebate_bps: u32,
+    /// Human-readable tier label.
+    pub label: String,
+    pub admin: soroban_sdk::Address,
+    pub ledger: u32,
 }
 
-/// Emit the `upgrade` event for a successful in-place WASM swap.
-///
-/// Called by `upgrade()` only after the schema-version guard has passed and
-/// `env.deployer().update_current_contract_wasm()` has been invoked.
-pub fn emit_contract_upgraded(env: &Env, new_wasm_hash: BytesN<32>, schema_version: u32) {
-    let payload = EventContractUpgraded {
-        new_wasm_hash,
-        schema_version,
-    };
-    env.events().publish((UPGRADE_TOPIC,), payload);
+/// Emitted by [`SynapseCoreContract::compute_effective_fee`] when the rebate
+/// is applied to a base fee amount (informational / audit trail).
+#[contracttype]
+pub struct EventRebateApplied {
+    pub anchor: soroban_sdk::Address,
+    /// Base fee before rebate (in the same unit as the fee param).
+    pub base_fee: i128,
+    /// Effective fee after applying the rebate.
+    pub effective_fee: i128,
+    /// Rebate in basis points that was applied.
+    pub rebate_bps: u32,
+    pub ledger: u32,
 }
 
-/// Emit the `guardian_revoke` event for a guardian emergency admin revocation.
-///
-/// Called by the guardian revocation entry point after the admin has been
-/// replaced. The dedicated topic keeps this event distinguishable from the
-/// normal `propose_admin`/`accept_admin` transfer events.
-pub fn emit_guardian_admin_revoked(
-    env: &Env,
-    guardian: Address,
-    revoked_admin: Address,
-    new_admin: Address,
-) {
-    let payload = EventGuardianAdminRevoked {
-        guardian,
-        revoked_admin,
-        new_admin,
-    };
-    env.events().publish((GUARDIAN_REVOKE_TOPIC,), payload);
-}
+// ─── Emitter ─────────────────────────────────────────────────────────────────
 
-/// Emit an [`EventRelaySignerRotated`] event under the `relay` topic.
-///
-/// This is emitted on every successful `set_relay_signer` call, including
-/// no-op rotations to the currently-active signer.
-pub fn emit_relay_signer_rotated(env: &Env, old_signer: Address, new_signer: Address) {
-    let event = EventRelaySignerRotated {
-        old_signer,
-        new_signer,
-    };
-    env.events().publish((RELAY_TOPIC,), event);
-}
+pub struct EventEmitter;
 
-/// Emit a forwarding-intent event.
-///
-/// Callers MUST invoke this only after every other event the surrounding
-/// operation produces, to preserve the `route_emits_forwarding_intent_last`
-/// ordering guarantee. When no route is set (or a route is cleared), this
-/// helper must not be called at all.
-pub fn emit_forwarding_intent(env: &Env, tx_id: BytesN<32>, caller: Address) {
-    let intent = ForwardingIntent { tx_id, caller };
-    env.events().publish((FORWARDING_INTENT,), intent);
-}
+impl EventEmitter {
+    /// Emit [`EventInitialised`].
+    pub fn initialised(
+        env: &Env,
+        admin: &soroban_sdk::Address,
+        relay_signer: &soroban_sdk::Address,
+    ) {
+        env.events().publish(
+            (symbol_short!("synapse"), symbol_short!("init")),
+            EventInitialised {
+                admin: admin.clone(),
+                relay_signer: relay_signer.clone(),
+                ledger: env.ledger().sequence(),
+            },
+        );
+    }
 
-/// Emit a collateral-bonded event.
-///
-/// `amount` is the amount added by this call (the additive top-up), and
-/// `total` is the signer's resulting bonded balance after the top-up.
-pub fn emit_collateral_bonded(env: &Env, signer: Address, amount: i128, total: i128) {
-    env.events()
-        .publish((COLLATERAL_BONDED, signer), (amount, total));
-}
+    /// Emit [`EventTransactionRegistered`].
+    pub fn transaction_registered(env: &Env, tx: &crate::types::Transaction) {
+        env.events().publish(
+            (symbol_short!("synapse"), symbol_short!("reg")),
+            EventTransactionRegistered {
+                tx_id: tx.id.clone(),
+                stellar_account: tx.stellar_account.clone(),
+                amount: tx.amount,
+                asset_code: tx.asset_code.clone(),
+                anchor_transaction_id: tx.anchor_transaction_id.clone(),
+                ledger: env.ledger().sequence(),
+            },
+        );
+    }
 
-/// Emit a collateral-unbonded event.
-///
-/// `amount` is the amount moved into the pending unbond request, and
-/// `unlock_ledger` is the ledger at which `claim_unbond` becomes callable.
-pub fn emit_collateral_unbonded(env: &Env, signer: Address, amount: i128, unlock_ledger: u32) {
-    env.events()
-        .publish((COLLATERAL_UNBONDED, signer), (amount, unlock_ledger));
-}
+    /// Emit [`EventBatchProcessed`].
+    pub fn batch_processed(
+        env: &Env,
+        caller: &soroban_sdk::Address,
+        batch_size: u32,
+        first_tx_id: &String,
+        last_tx_id: &String,
+    ) {
+        env.events().publish(
+            (symbol_short!("synapse"), symbol_short!("batch")),
+            EventBatchProcessed {
+                caller: caller.clone(),
+                batch_size,
+                first_tx_id: first_tx_id.clone(),
+                last_tx_id: last_tx_id.clone(),
+                ledger: env.ledger().sequence(),
+            },
+        );
+    }
 
-/// Emit an unbond-claimed event.
-///
-/// `amount` is the amount released back to the signer by `claim_unbond`.
-pub fn emit_unbond_claimed(env: &Env, signer: Address, amount: i128) {
-    env.events().publish((UNBOND_CLAIMED, signer), amount);
-}
+    /// Emit [`EventContractUpgraded`].
+    pub fn contract_upgraded(
+        env: &Env,
+        admin: &soroban_sdk::Address,
+        new_wasm_hash: &soroban_sdk::BytesN<32>,
+        schema_version: u32,
+    ) {
+        env.events().publish(
+            (symbol_short!("synapse"), symbol_short!("upgrade")),
+            EventContractUpgraded {
+                admin: admin.clone(),
+                new_wasm_hash: new_wasm_hash.clone(),
+                ledger: env.ledger().sequence(),
+                schema_version,
+            },
+        );
+    }
 
-/// Emit the `fail` event for a transaction.
-///
-/// Publishes the `fail` topic with a payload of `(tx_id, reason)`, allowing
-/// off-chain consumers to observe both the affected transaction and the
-/// human-readable failure reason.
-///
-/// # Arguments
-///
-/// * `env` - The contract environment used to publish the event.
-/// * `tx_id` - Identifier of the transaction that failed.
-/// * `reason` - Human-readable reason for the failure. Callers are
-///   responsible for validating `reason` against the string-length cap
-///   (issue #47) before invoking this helper.
-pub fn emit_fail(env: &Env, tx_id: u64, reason: &String) {
-    env.events()
-        .publish((FAIL_TOPIC, tx_id), reason.clone());
-}
+    /// Emit [`EventAdminTransferProposed`].
+    pub fn admin_transfer_proposed(
+        env: &Env,
+        current_admin: &soroban_sdk::Address,
+        proposed_admin: &soroban_sdk::Address,
+    ) {
+        env.events().publish(
+            (symbol_short!("synapse"), symbol_short!("propose")),
+            EventAdminTransferProposed {
+                current_admin: current_admin.clone(),
+                proposed_admin: proposed_admin.clone(),
+                ledger: env.ledger().sequence(),
+            },
+        );
+    }
 
-/// Emit the `reg` event for a newly registered transaction.
-///
-/// Publishes the `reg` topic with the newly allocated `tx_id` as payload.
-/// Called by `register_callback` only after validation, the idempotency check,
-/// and the durable write have all succeeded, so a duplicate call that returns
-/// the original `tx_id` never emits a second `reg` event.
-///
-/// # Arguments
-///
-/// * `env` - The contract environment used to publish the event.
-/// * `tx_id` - Identifier allocated for the newly registered transaction.
-pub fn emit_reg(env: &Env, tx_id: u64) {
-    env.events().publish((REG_TOPIC,), tx_id);
-}
+    /// Emit [`EventRelaySignerRotated`].
+    pub fn relay_signer_rotated(
+        env: &Env,
+        old_signer: &soroban_sdk::Address,
+        new_signer: &soroban_sdk::Address,
+    ) {
+        env.events().publish(
+            (symbol_short!("synapse"), symbol_short!("relay")),
+            EventRelaySignerRotated {
+                old_signer: old_signer.clone(),
+                new_signer: new_signer.clone(),
+                ledger: env.ledger().sequence(),
+            },
+        );
+    }
 
-/// Emit the `cancel` event for a cancelled transaction.
-///
-/// Publishes the `cancel` topic with an [`EventTransactionCancelled`] payload
-/// carrying the `tx_id` and the cancellation reason. Called by
-/// `cancel_transaction` after the state transition to `Cancelled` has been
-/// persisted.
-///
-/// # Arguments
-///
-/// * `env` - The contract environment used to publish the event.
-/// * `tx_id` - Identifier of the cancelled transaction.
-/// * `reason` - Human-readable reason for the cancellation. Callers are
-///   responsible for validating `reason` against the string-length cap before
-///   invoking this helper.
-pub fn emit_cancel(env: &Env, tx_id: u64, reason: &String) {
-    let payload = EventTransactionCancelled {
-        tx_id,
-        reason: reason.clone(),
-    };
-    env.events().publish((CANCEL_TOPIC, tx_id), payload);
-}
+    /// Emit [`EventPauseToggled`].
+    pub fn pause_toggled(env: &Env, paused: bool, admin: &soroban_sdk::Address) {
+        env.events().publish(
+            (symbol_short!("synapse"), symbol_short!("pause")),
+            EventPauseToggled {
+                paused,
+                admin: admin.clone(),
+                ledger: env.ledger().sequence(),
+            },
+        );
+    }
 
-/// Emit the `status` event.
-///
-/// Publishes a `status` event with the given `tx_id` and `status` payload.
-/// This is the helper used by `start_processing` (`Pending → Processing`) and
-/// by the other state-transition entry points. It is a low-level helper;
-/// callers that must also emit `done` should use [`emit_status_then_done`] so
-/// the documented ordering is preserved.
-pub fn emit_status(env: &Env, tx_id: u64, status: u32) {
-    let topics = (Symbol::new(env, TOPIC_STATUS), tx_id);
-    env.events().publish(topics, status);
-}
+    /// Emit [`EventStatusChanged`].
+    pub fn status_changed(
+        env: &Env,
+        tx_id: &String,
+        old_status: TransactionStatus,
+        new_status: TransactionStatus,
+    ) {
+        env.events().publish(
+            (symbol_short!("synapse"), symbol_short!("status")),
+            EventStatusChanged {
+                tx_id: tx_id.clone(),
+                old_status,
+                new_status,
+                ledger: env.ledger().sequence(),
+            },
+        );
+    }
 
-/// Emit the `done` event.
-///
-/// Publishes a `done` event with the given `tx_id` and `stellar_tx_hash`
-/// payload. This is a low-level helper; callers that must also emit `status`
-/// should use [`emit_status_then_done`] so the documented ordering is
-/// preserved.
-pub fn emit_done(env: &Env, tx_id: u64, stellar_tx_hash: &soroban_sdk::BytesN<32>) {
-    let topics = (Symbol::new(env, TOPIC_DONE), tx_id);
-    env.events().publish(topics, stellar_tx_hash.clone());
-}
+    /// Emit [`EventTransactionCompleted`].
+    pub fn transaction_completed(env: &Env, tx_id: &String, stellar_tx_hash: &String) {
+        env.events().publish(
+            (symbol_short!("synapse"), symbol_short!("done")),
+            EventTransactionCompleted {
+                tx_id: tx_id.clone(),
+                stellar_tx_hash: stellar_tx_hash.clone(),
+                ledger: env.ledger().sequence(),
+            },
+        );
+    }
 
-/// Emit the `status` event followed by the `done` event, in that exact order.
-///
-/// This is the guaranteed emission order for `complete_transaction`
-/// (`Processing → Completed`): the `status` event is published first, then the
-/// `done` event. The ordering is enforced here so every caller inherits it.
-///
-/// # Arguments
-///
-/// * `env` - The contract environment.
-/// * `tx_id` - The transaction identifier, used as the second topic of both
-///   events.
-/// * `status` - The new status payload for the `status` event.
-/// * `stellar_tx_hash` - The Stellar transaction hash recorded on the `done`
-///   event for audit purposes.
-pub fn emit_status_then_done(
-    env: &Env,
-    tx_id: u64,
-    status: u32,
-    stellar_tx_hash: &soroban_sdk::BytesN<32>,
-) {
-    emit_status(env, tx_id, status);
-    emit_done(env, tx_id, stellar_tx_hash);
-}
+    /// Emit [`EventTransactionFailed`].
+    pub fn transaction_failed(env: &Env, tx_id: &String, reason: &String) {
+        env.events().publish(
+            (symbol_short!("synapse"), symbol_short!("fail")),
+            EventTransactionFailed {
+                tx_id: tx_id.clone(),
+                reason: reason.clone(),
+                ledger: env.ledger().sequence(),
+            },
+        );
+    }
 
-/// Emit a generic single event with the given topic and payload.
-///
-/// Convenience wrapper used by entry points that emit a single event and
-/// therefore make no ordering claim.
-pub fn emit_single<T>(env: &Env, topic: &str, tx_id: u64, payload: T)
-where
-    T: soroban_sdk::IntoVal<Env, soroban_sdk::Val>,
-{
-    let topics = (Symbol::new(env, topic), tx_id);
-    env.events().publish(topics, payload);
-}
+    /// Emit [`EventAdminTransferred`].
+    pub fn admin_transferred(
+        env: &Env,
+        old_admin: &soroban_sdk::Address,
+        new_admin: &soroban_sdk::Address,
+    ) {
+        env.events().publish(
+            (symbol_short!("synapse"), symbol_short!("admin")),
+            EventAdminTransferred {
+                old_admin: old_admin.clone(),
+                new_admin: new_admin.clone(),
+                ledger: env.ledger().sequence(),
+            },
+        );
+    }
 
-/// Emit an event with an `Address` payload (e.g. relay/admin notifications).
-///
-/// Convenience wrapper for single-event emitters whose payload is an address.
-pub fn emit_address(env: &Env, topic: &str, tx_id: u64, payload: &Address) {
-    let topics = (Symbol::new(env, topic), tx_id);
-    env.events().publish(topics, payload.clone());
-}
+    // ── Wave 2 emitters ───────────────────────────────────────────────────────
+
+    /// Emit [`EventParamSet`] — param registry update (#146).
+    pub fn param_set(env: &Env, name: &String, value: i128, admin: &soroban_sdk::Address) {
+        env.events().publish(
+            (symbol_short!("synapse"), symbol_short!("param")),
+            EventParamSet {
+                name: name.clone(),
+                value,
+                admin: admin.clone(),
+                ledger: env.ledger().sequence(),
+            },
+        );
+    }
+
+    /// Emit [`EventBonded`] — collateral bonded (#143).
+    pub fn bonded(env: &Env, signer: &soroban_sdk::Address, amount: i128, total: i128) {
+        env.events().publish(
+            (symbol_short!("synapse"), symbol_short!("bonded")),
+            EventBonded {
+                signer: signer.clone(),
+                amount,
+                total,
+                ledger: env.ledger().sequence(),
+            },
+        );
+    }
+
+    /// Emit [`EventUnbondRequested`] — unbond initiated (#143).
+    pub fn unbond_requested(
+        env: &Env,
+        signer: &soroban_sdk::Address,
+        amount: i128,
+        claimable_at_ledger: u32,
+    ) {
+        env.events().publish(
+            (symbol_short!("synapse"), symbol_short!("unbondrq")),
+            EventUnbondRequested {
+                signer: signer.clone(),
+                amount,
+                claimable_at_ledger,
+                ledger: env.ledger().sequence(),
+            },
+        );
+    }
+
+    /// Emit [`EventUnbondClaimed`] — unbond claimed (#143).
+    pub fn unbond_claimed(env: &Env, signer: &soroban_sdk::Address, amount: i128) {
+        env.events().publish(
+            (symbol_short!("synapse"), symbol_short!("unbondcl")),
+            EventUnbondClaimed {
+                signer: signer.clone(),
+                amount,
+                ledger: env.ledger().sequence(),
+            },
+        );
+    }
+
+    /// Emit [`EventSlashed`] — signer slashed (#144).
+    pub fn slashed(
+        env: &Env,
+        signer: &soroban_sdk::Address,
+        slashed_amount: i128,
+        remaining_bond: i128,
+        evidence_tx_id: &String,
+        caller: &soroban_sdk::Address,
+    ) {
+        env.events().publish(
+            (symbol_short!("synapse"), symbol_short!("slashed")),
+            EventSlashed {
+                signer: signer.clone(),
+                slashed_amount,
+                remaining_bond,
+                evidence_tx_id: evidence_tx_id.clone(),
+                caller: caller.clone(),
+                ledger: env.ledger().sequence(),
+            },
+        );
+    }
+
+    /// Emit [`EventDisputeRaised`].
+    ///
+    /// Topics: `synapse` / `dispute`.
+    pub fn dispute_raised(
+        env: &Env,
+        tx_id: &String,
+        reason: &String,
+        caller: &soroban_sdk::Address,
+    ) {
+        env.events().publish(
+            (symbol_short!("synapse"), symbol_short!("dispute")),
+            EventDisputeRaised {
+                tx_id: tx_id.clone(),
+                reason: reason.clone(),
+                caller: caller.clone(),
+                ledger: env.ledger().sequence(),
+            },
+        );
+    }
+
+    /// Emit [`EventAnchorTierSet`] — anchor tier updated (#145).
+    pub fn anchor_tier_set(
+        env: &Env,
+        anchor: &soroban_sdk::Address,
+        rebate_bps: u32,
+        label: &String,
+        admin: &soroban_sdk::Address,
+    ) {
+        env.events().publish(
+            (symbol_short!("synapse"), symbol_short!("tierset")),
+            EventAnchorTierSet {
+                anchor: anchor.clone(),
+                rebate_bps,
+                label: label.clone(),
+                admin: admin.clone(),
+                ledger: env.ledger().sequence(),
+            },
+        );
+    }
+
+    /// Emit [`EventRebateApplied`] — rebate computation (#145).
+    pub fn rebate_applied(
+        env: &Env,
+        anchor: &soroban_sdk::Address,
+        base_fee: i128,
+        effective_fee: i128,
+        rebate_bps: u32,
+    ) {
+        env.events().publish(
+            (symbol_short!("synapse"), symbol_short!("rebate")),
+            EventRebateApplied {
+                anchor: anchor.clone(),
+                base_fee,
+                effective_fee,
+                rebate_bps,
+                ledger: env.ledger().sequence(),
+            },
+        );
+    }
+
+    /// Emit [`EventDisputeResolved`].
+    ///
+    /// Topics: `synapse` / `dsprslvd`.
+    ///
+    /// `upheld = true`  → dispute upheld, transaction reverted to `Failed`.
+    /// `upheld = false` → dispute rejected, transaction returned to `Completed`.
+    pub fn dispute_resolved(
+        env: &Env,
+        tx_id: &String,
+        upheld: bool,
+        caller: &soroban_sdk::Address,
+    ) {
+        env.events().publish(
+            (symbol_short!("synapse"), symbol_short!("dsprslvd")),
+            EventDisputeResolved {
+                tx_id: tx_id.clone(),
+                upheld,
+                caller: caller.clone(),
+                ledger: env.ledger().sequence(),
+            },
+        );
+    }
 }
