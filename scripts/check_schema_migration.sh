@@ -6,6 +6,9 @@ set -euo pipefail
 
 MANIFEST="${1:-migrations.toml}"
 
+# Issue #611: print the manifest path and the underlying error on any read or
+# parse failure, so a contributor using a screen reader gets an actionable
+# single-line message rather than a silent non-zero exit.
 if [[ ! -f "$MANIFEST" ]]; then
   echo "error: migration manifest not found: $MANIFEST" >&2
   exit 1
@@ -23,29 +26,19 @@ if [[ -z "$REPORTED_VERSION" ]]; then
   exit 1
 fi
 
-# Collect every schema_version declared in the manifest.
-mapfile -t DECLARED_VERSIONS < <(
-  grep -E '^[[:space:]]*schema_version[[:space:]]*=' "$MANIFEST" \
-    | sed -E 's/^[[:space:]]*schema_version[[:space:]]*=[[:space:]]*([0-9]+).*/\1/'
-)
-
-if [[ ${#DECLARED_VERSIONS[@]} -eq 0 ]]; then
-  echo "error: no [[migrations]] entries found in manifest: $MANIFEST" >&2
-  exit 1
-fi
-
-# Extract every schema_version = N declared in the manifest.
+# Extract every schema_version = N declared in the manifest. Capture any
+# read/parse error and print it with the path before exiting (issue #611).
 if ! DECLARED_VERSIONS="$(grep -E '^[[:space:]]*schema_version[[:space:]]*=' "${MANIFEST}" \
     | sed -E 's/^[[:space:]]*schema_version[[:space:]]*=[[:space:]]*//' \
     | tr -d '"' \
     | tr -d '[:space:]')"; then
-    echo "error: failed to parse schema migration manifest: ${MANIFEST}" >&2
-    exit 1
+  echo "error: failed to read schema migration manifest ${MANIFEST}: check that the file is readable and contains schema_version entries" >&2
+  exit 1
 fi
 
 if [[ -z "${DECLARED_VERSIONS}" ]]; then
-    echo "error: no [[migrations]] schema_version entries found in ${MANIFEST}" >&2
-    exit 1
+  echo "error: no [[migrations]] schema_version entries found in ${MANIFEST}" >&2
+  exit 1
 fi
 
 if ! grep -qx "${REPORTED_VERSION}" <<<"${DECLARED_VERSIONS}"; then
@@ -73,13 +66,3 @@ if ! VALIDATOR_OUTPUT="$(cargo run --quiet --bin migration_validation -- "${MANI
 fi
 
 echo "ok: schema_version ${REPORTED_VERSION} is documented in ${MANIFEST}"
-for version in "${DECLARED_VERSIONS[@]}"; do
-  if [[ "$version" == "$REPORTED_VERSION" ]]; then
-    echo "ok: schema_version $REPORTED_VERSION found in $MANIFEST"
-    exit 0
-  fi
-done
-
-echo "error: schema_version $REPORTED_VERSION reported by release WASM has no matching entry in $MANIFEST" >&2
-echo "       declared schema_version entries in $MANIFEST: ${DECLARED_VERSIONS[*]}" >&2
-exit 1
