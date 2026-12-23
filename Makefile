@@ -2,26 +2,13 @@
 
 # Run the full local check suite — mirrors the CI job exactly.
 # A passing `make check` guarantees the same commit will pass CI.
-# Each stage is run in order; on failure the stage name is printed before
-# exiting non-zero so contributors know exactly what broke.
-check: hooks
-check:
-	@if [ ! -e .git/hooks/pre-commit ]; then \
-		echo "make check: pre-commit hook not installed — run 'make hooks' to install it"; \
-	fi
-	@$(MAKE) --no-print-directory _check-stage STAGE=fmt CMD='cargo fmt --all -- --check'
-	@$(MAKE) --no-print-directory _check-stage STAGE=clippy CMD='cargo clippy --all-targets -- -D warnings'
-	@$(MAKE) --no-print-directory _check-stage STAGE=test CMD='cargo test --verbose'
-	@$(MAKE) --no-print-directory _check-stage STAGE=wasm CMD='GIT_COMMIT_HASH=$$(git rev-parse HEAD 2>/dev/null || echo unknown) cargo build --target wasm32-unknown-unknown --release'
-
-# Internal helper: run a single check stage and name it on failure.
-_check-stage:
-	@$(CMD) || { echo "make check: stage '$(STAGE)' failed" >&2; exit 1; }
-#
 # Each stage prints its name before running and writes "FAILED: <stage>" to
 # stderr when it exits non-zero, so CI logs and local runs always identify
 # the failing step by name.
-check:
+check: hooks
+	@if [ ! -e .git/hooks/pre-commit ]; then \
+		echo "make check: pre-commit hook not installed — run 'make hooks' to install it"; \
+	fi
 	@echo "[1/4] fmt" && \
 		cargo fmt --all -- --check || \
 		{ echo "FAILED: fmt" >&2; exit 1; }
