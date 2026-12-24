@@ -121,6 +121,13 @@ fi
 if [[ "$STATUS" -ne 0 ]]; then
   echo "" >&2
   if [[ -n "$FINDINGS" ]]; then
+    # Issue #610: emit one summary line naming the first failing entry before
+    # the detailed diff, so a screen-reader user hears the actionable location
+    # first rather than listening through the whole diff output.
+    FIRST_FAILING="$(printf '%s\n' "$FINDINGS" | grep -m1 'REGRESSION' | sed -E 's/^[[:space:]]*(REGRESSION|FINDING)[[:space:]]*//' | cut -d: -f1 || true)"
+    if [[ -n "$FIRST_FAILING" ]]; then
+      echo "BUDGET EXCEEDED: $FIRST_FAILING — see findings below" >&2
+    fi
     echo "ERROR: resource-usage gate failed — per-entry findings:" >&2
     printf '%s\n' "$FINDINGS" >&2
   else

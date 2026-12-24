@@ -64,7 +64,9 @@ use soroban_sdk::{
 };
 
 use crate::events::EventEmitter;
-use crate::test_support::{line_diff, render_last_events, render_last_events_readable};
+use crate::test_support::{
+    first_differing_event_field, line_diff, render_last_events, render_last_events_readable,
+};
 use crate::types::{CallbackPayload, CallbackType, SlashEvidence};
 use crate::{SynapseCoreContract, SynapseCoreContractClient};
 
@@ -124,12 +126,28 @@ fn check_snapshot(name: &str, actual: &str, allow_update: bool) -> Result<(), St
     })?;
     match line_diff(&expected, actual) {
         None => Ok(()),
-        Some(diff) => Err(format!(
-            "event payload drift in `{name}` (fixture {path}).\n\
-             If this change is intentional, it is an EVENTS.md-governed API change: \
-             update EVENTS.md/CHANGELOG.md and regenerate with \
-             `{UPDATE_ENV_VAR}=1 cargo test event_snapshot`.\n{diff}"
-        )),
+        Some(diff) => {
+            // Issue #608: announce the first differing event index and field
+            // name before the full dump so a screen-reader user hears the
+            // actionable location first rather than listening through both
+            // entire blobs.
+            let exp_lines: Vec<StdString> = expected.lines().map(ToString::to_string).collect();
+            let act_lines: Vec<StdString> = actual.lines().map(ToString::to_string).collect();
+            let summary = match first_differing_event_field(&exp_lines, &act_lines) {
+                Some((idx, Some(field))) => format!(
+                    "first differing event: index {idx}, field \"{field}\"\n"
+                ),
+                Some((idx, None)) => format!("first differing event: index {idx}\n"),
+                None => StdString::new(),
+            };
+            Err(format!(
+                "event payload drift in `{name}` (fixture {path}).\n\
+                 If this change is intentional, it is an EVENTS.md-governed API change: \
+                 update EVENTS.md/CHANGELOG.md and regenerate with \
+                 `{UPDATE_ENV_VAR}=1 cargo test event_snapshot`.\n\
+                 {summary}{diff}"
+            ))
+        }
     }
 }
 
