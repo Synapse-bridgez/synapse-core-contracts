@@ -196,3 +196,58 @@ if git diff --name-only "$BASE"...HEAD | grep -q '^src/events.rs$' \
   exit 1
 fi
 ```
+At minimum, document this as a manual verification step in the PR checklist.
+
+## 3. Porting to TypeScript (for `synapse-web`)
+
+`synapse-web`'s event poller is the existing consumer, so the Rust module above
+is the source of truth and the TypeScript port must mirror it arm-for-arm.
+
+- **Topics.** `topics[0]` is always `"synapse"` and `topics[1]` is the event
+  name. In `@stellar/stellar-sdk` each arrives as an `xdr.ScVal`; convert with
+  `scValToNative` and compare against the names in the EVENTS.md §2 table.
+- **Payloads.** The payload is a `#[contracttype]` struct, encoded as an XDR
+  map. `scValToNative(event.value)` yields a plain object keyed by the field
+  names in EVENTS.md §3. Read fields by name.
+- **Addresses.** `scValToNative` returns the `G...`/`C...` string form; keep it
+  as a string rather than re-wrapping it.
+- **Unknown topics.** Mirror the Rust `UnknownTopic` arm: log and skip, never
+  throw, so a newly added event cannot crash the poller.
+
+```ts
+// Mirror of the Rust `decode` above. Keep arms in the same order.
+function decode(event: { topic: xdr.ScVal[]; value: xdr.ScVal }) {
+  if (event.topic.length < 2 || scValToNative(event.topic[0]) !== "synapse") {
+    return { type: "not_synapse" };
+  }
+  const name = scValToNative(event.topic[1]);
+  const data = scValToNative(event.value);
+  switch (name) {
+    case "reg":    return { type: "registered", txId: data.tx_id, amount: data.amount };
+    case "status": return { type: "status", txId: data.tx_id, from: data.old_status, to: data.new_status };
+    case "done":   return { type: "completed", txId: data.tx_id, hash: data.stellar_tx_hash };
+    default:       return { type: "unknown", name, data };
+  }
+}
+```
+
+## 4. Ordering guarantees
+
+### Within a single invocation
+
+The contract provides **documented, tested ordering guarantees** for every
+entry point that emits more than one event per invocation. These guarantees are
+enforced at the source in `src/events.rs` — the helpers publish events in a
+fixed sequence — and each is asserted by a dedicated ordering test that checks
+the events vector's order, not merely presence.
+
+| Entry point | Events emitted | Guaranteed order |
+| --- | --- | --- |
+
+## Keyboard navigation and accessibility notes
+
+When reading this guide with a keyboard or screen reader:
+
+- **Headings:** Jump between sections using heading navigation (for example `H` in NVDA/JAWS browse mode or `VO+Command+H` in VoiceOver).
+- **Tables:** Move across cells with your screen reader's table navigation shortcuts (`Ctrl+Alt+Arrow` keys in NVDA/JAWS or `VO+Arrow` keys in VoiceOver); column headers are announced with each cell.
+- **Code blocks:** Use `Tab` to reach a code block's copy button (where rendered by GitHub or your docs viewer) and press `Enter`/`Space` to copy without selecting text manually. Inside scrollable code blocks, focus the block and use the horizontal/vertical arrow keys to pan.
