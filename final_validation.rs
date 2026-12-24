@@ -39,7 +39,25 @@ pub fn render_scval(val: &ScVal) -> String {
     }
 }
 
+// Issue #634: Fixed marker emitted once the recursion depth cap is exceeded.
+// Kept as a constant so snapshot output stays stable.
+pub const SCVAL_TRUNCATED_MARKER: &str = "ScVal::<truncated>(...)";
+
+// Issue #634: Maximum nesting depth for render_scval_safe. Real contract
+// values are shallow (a handful of levels); 64 comfortably covers them while
+// preventing stack overflow on adversarial deeply nested sequences.
+const MAX_SCVAL_DEPTH: usize = 64;
+
 pub fn render_scval_safe(val: &str) -> String {
+    render_scval_safe_depth(val, 0)
+}
+
+fn render_scval_safe_depth(val: &str, depth: usize) -> String {
+    // Issue #634: Stop recursing past the cap and return a fixed marker.
+    if depth > MAX_SCVAL_DEPTH {
+        return SCVAL_TRUNCATED_MARKER.to_string();
+    }
+
     // Issue #537: Short-circuit empty input so no rendered string is allocated
     // for no-op comparisons. Observable result is unchanged (empty string).
     if val.is_empty() {
@@ -112,3 +130,19 @@ pub const ADR_INDEX: &str = r#"
 - **Proposed**: Under discussion
 - **Superseded**: Replaced by a later decision
 "#;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn render_scval_safe_truncates_past_depth_cap() {
+        // Build a nested sequence past the cap and assert the marker appears.
+        let mut nested = String::new();
+        for _ in 0..(MAX_SCVAL_DEPTH + 5) {
+            nested = format!("Seq({})", nested);
+        }
+        let rendered = render_scval_safe(&nested);
+        assert!(rendered.contains(SCVAL_TRUNCATED_MARKER));
+    }
+}
