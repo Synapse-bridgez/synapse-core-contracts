@@ -195,7 +195,7 @@ fn format_event_topic(v: &ScVal) -> Result<String, String> {
 pub fn render_last_events(env: &Env) -> Vec<String> {
     let mut out = Vec::new();
     for (_contract, topics, data) in env.events().all().iter() {
-        let topic_vals: Vec<ScVal> = topics.iter().map(|t| to_scval(env, &t)).collect();
+let topic_vals: Vec<ScVal> = topics.iter().map(|t| to_scval(env, &t)).collect();
         let topics_sc = ScVal::Vec(Some(
             topic_vals
                 .clone()
@@ -225,21 +225,31 @@ pub fn render_last_events(env: &Env) -> Vec<String> {
     out
 }
 
-/// Render only the last `n` contract events published by the **most recent**
-/// top-level invocation, in emission order.
+/// Render every contract event published by the **most recent** top-level
+/// invocation in a plain-text mode suitable for screen readers.
 ///
-/// Produces exactly the same output as [`render_last_events`] would for the
-/// final `n` events, but avoids materialising and rendering the full event
-/// history when a caller only asserts on the tail (e.g. the single most
-/// recent event).
+/// Unlike [`render_last_events`], which emits a single dense line per event,
+/// this mode puts each field on its own labelled line so a screen reader can
+/// pause between fields:
 ///
 /// If fewer than `n` events were emitted, all of them are rendered.
 pub fn render_last_events_bounded(env: &Env, n: usize) -> Vec<String> {
     let all = env.events().all();
     let total = all.len() as usize;
     let start = total.saturating_sub(n);
+
+/// ```text
+/// event: <event name>
+/// topics: [sym:synapse, sym:reg]
+/// data:   {tx_id: str:"tx-1", …}
+/// ```
+///
+/// The event name is derived from the first topic when it is a symbol, and
+/// otherwise rendered as `<unnamed>`. Event-name formatting is intentionally
+/// left unchanged here (tracked separately).
+pub fn render_last_events_readable_plaintext(env: &Env) -> Result<Vec<String>, String> {
     let mut out = Vec::new();
-    for (_contract, topics, data) in all.iter().skip(start) {
+for (_contract, topics, data) in all.iter().skip(start) {
         let topic_vals: Vec<ScVal> = topics.iter().map(|t| to_scval(env, &t)).collect();
         let topics_sc = ScVal::Vec(Some(
             topic_vals
@@ -261,10 +271,20 @@ pub fn render_last_events_bounded(env: &Env, n: usize) -> Vec<String> {
             render_scval(&data_sc)
                 .expect("event data contains unrecognised ScVal variant")
         ));
+    for (_contract, topics, data) in env.events().all().iter() {
+        let topics_scval = to_scval(env, &topics);
+        let data_scval = to_scval(env, &data);
+        let event_name = match &topics_scval {
+            ScVal::Vec(Some(items)) => match items.first() {
+                Some(ScVal::Symbol(s)) => format!("{}", s.0),
+                _ => "<unnamed>".into(),
+            },
+            _ => "<unnamed>".into(),
+        };
+        let topics_str = render_scval(&topics_scval)?;
+        let data_str = render_scval(&data_scval)?;
         out.push(format!(
-            "xdr:    {}|{}",
-            xdr_hex(&topics_sc),
-            xdr_hex(&data_sc)
+            "event: {event_name}\ntopics: {topics_str}\ndata:   {data_str}"
         ));
     }
     out
@@ -310,7 +330,6 @@ pub fn render_last_events_readable(env: &Env) -> String {
     }
     out
 }
-
 // ─── Ledger state renderer ────────────────────────────────────────────────────
 
 /// Render every ledger entry currently in the test host's storage, sorted by

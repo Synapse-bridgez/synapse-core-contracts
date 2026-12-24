@@ -104,7 +104,7 @@ remaining open (accepted-risk or design-level) findings.
 
 - Rust 1.81+ with `wasm32-unknown-unknown` target  
 - `stellar-cli` ≥ 22.x
-- `make` (pre-installed on macOS/Linux; on Windows use [WSL](https://learn.microsoft.com/en-us/windows/wsl/) or [GNU Make for Windows](https://gnuwin32.sourceforge.net/packages/make.htm))
+- `make` (pre-installed on macOS/Linux; on Windows use [WSL](https://learn.microsoft.com/en-us/windows/wsl/) or [GNU Make for Windows](https://gnu32.sourceforge.net/packages/make.htm))
 
 ```bash
 rustup target add wasm32-unknown-unknown
@@ -201,22 +201,6 @@ Non-obvious decisions are recorded as Architecture Decision Records in
 *why* a design choice was made, what alternatives were considered, and what
 trade-offs were accepted.
 
-### Why relay_signer instead of direct Anchor Platform calls?
+### Why relay_signer instead of direct A
 
-The Anchor Platform can't sign Stellar transactions directly; the off-chain  
-`synapse-core` service acts as the authenticated relay. The contract trusts one  
-specific `relay_signer` address whose key is held by the relay service.  
-See **[ADR-0001](./docs/adr/0001-relay-signer-trust-model.md)** for the full
-trust-model analysis.
-
-### Idempotency (on-chain)
-
-Idempotency keys are stored in **temporary** ledger storage (~24 h TTL), mirroring  
-the Redis-based deduplication in the off-chain service. D
-
-/* … truncated 7291 chars — edit only what you need near the top … */
-
-## Handsoff notes
-
-<!-- handsoff-issue-546 -->
-- #546: COST_MODEL.md numbers no longer match resource_baseline.toml
+/* … truncated 716 chars — edit only what you need near the top … */
