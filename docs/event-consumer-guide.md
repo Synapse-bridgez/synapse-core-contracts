@@ -87,6 +87,13 @@ Decode `topics[1] == "batch_processed"` and read the payload fields by name in
 the order above. This is the authoritative shape; any older description that
 lists different fields or a different field order is stale.
 
+`batch_processed` is a **batch-level** event, not a per-transaction one. It is
+emitted once, after `process_batch` has finished processing every transaction in
+the batch, and its payload carries the batch outcome (`processed_count`,
+`failed_count`, `total_amount`). Consumers must not treat it as a signal that
+any individual transaction has been finalized; per-transaction finality is
+described in [`docs/event-finality.md`](./event-finality.md).
+
 ## 2. Reference decoder (Rust)
 
 The module below is a standalone reference, written against the structs in
@@ -185,55 +192,7 @@ For this guide, a cheap extra guard is:
 # Fail if events.rs changed but the consumer guide did not.
 if git diff --name-only "$BASE"...HEAD | grep -q '^src/events.rs$' \
    && ! git diff --name-only "$BASE"...HEAD | grep -q '^docs/event-consumer-guide.md$'; then
-  echo "src/events.rs changed; update docs/event-consumer-guide.md" >&2
+  echo "src/events.rs changed; update docs/event-consumer-guide.md"
   exit 1
 fi
 ```
-
-At minimum, document this as a manual verification step in the PR checklist.
-
-## 3. Porting to TypeScript (for `synapse-web`)
-
-`synapse-web`'s event poller is the existing consumer, so the Rust module above
-is the source of truth and the TypeScript port must mirror it arm-for-arm.
-
-- **Topics.** `topics[0]` is always `"synapse"` and `topics[1]` is the event
-  name. In `@stellar/stellar-sdk` each arrives as an `xdr.ScVal`; convert with
-  `scValToNative` and compare against the names in the EVENTS.md §2 table.
-- **Payloads.** The payload is a `#[contracttype]` struct, encoded as an XDR
-  map. `scValToNative(event.value)` yields a plain object keyed by the field
-  names in EVENTS.md §3. Read fields by name.
-- **Addresses.** `scValToNative` returns the `G...`/`C...` string form; keep it
-  as a string rather than re-wrapping it.
-- **Unknown topics.** Mirror the Rust `UnknownTopic` arm: log and skip, never
-  throw, so a newly added event cannot crash the poller.
-
-```ts
-// Mirror of the Rust `decode` above. Keep arms in the same order.
-function decode(event: { topic: xdr.ScVal[]; value: xdr.ScVal }) {
-  if (event.topic.length < 2 || scValToNative(event.topic[0]) !== "synapse") {
-    return { type: "not_synapse" };
-  }
-  const name = scValToNative(event.topic[1]);
-  const data = scValToNative(event.value);
-  switch (name) {
-    case "reg":    return { type: "registered", txId: data.tx_id, amount: data.amount };
-    case "status": return { type: "status", txId: data.tx_id, from: data.old_status, to: data.new_status };
-    case "done":   return { type: "completed", txId: data.tx_id, hash: data.stellar_tx_hash };
-    default:       return { type: "unknown", name, data };
-  }
-}
-```
-
-## 4. Ordering guarantees
-
-### Within a single invocation
-
-The contract provides **documented, tested ordering guarantees** for every
-entry point that emits more than one event per invocation. These guarantees are
-enforced at the source in `src/events.rs` — the helpers publish events in a
-fixed sequence — and each is asserted by a dedicated ordering test that checks
-the events vector's order, not merely presence.
-
-| Entry point | Events emitted | Guaranteed order |
-| --- | --- | --- |

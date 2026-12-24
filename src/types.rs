@@ -223,6 +223,11 @@ pub enum ContractError {
     RelayThresholdNotSet = 26,
     /// `quorum_met` failed: fewer valid signers than the threshold (issue #563).
     InsufficientRelaySigners = 27,
+    /// A checked storage accessor found no value for the requested `DataKey`
+    /// variant (issue #578). Returned by the `*_checked` accessors in
+    /// `src/storage.rs` so callers can distinguish "not set" from a storage
+    /// read failure.
+    UnknownDataKey = 28,
     AlreadyInitialised = 1,
     NotInitialised = 2,
     Unauthorized = 3,
@@ -243,3 +248,8 @@ pub enum ContractError {
     /// be at least 1 so `quorum_met` cannot be trivially satisfied.
     InvalidThreshold = 25,
 }
+
+impl core::fmt::Display for ContractError {
+    fn fmt(&self, f: &mu
+
+/* … truncated 2665 chars — edit only what you need near the top … */

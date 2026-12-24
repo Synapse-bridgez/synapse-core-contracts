@@ -1,4 +1,5 @@
-//! Tests for the read-only pause-state query (issue #470).
+//! Tests for the read-only pause-state query (issue #470) and the
+//! PauseState transition rules (issue #581).
 //!
 //! `get_pause_state` must reflect the current pause flag and reason without
 //! requiring admin auth, so a client can discover the pause state before
@@ -9,7 +10,7 @@
 use soroban_sdk::testutils::Address as _;
 use soroban_sdk::{Address, Env, String, TryFromVal, Val};
 
-use crate::types::PauseState;
+use crate::types::{ContractError, PauseState};
 use crate::{SynapseCoreContract, SynapseCoreContractClient};
 
 fn setup() -> (Env, SynapseCoreContractClient<'static>, Address) {
@@ -88,4 +89,34 @@ fn pause_state_serialization_round_trips_every_variant() {
             .expect("PauseState must deserialize from its stored encoding");
         assert_eq!(decoded, state);
     }
+}
+
+#[test]
+fn pause_while_already_paused_is_rejected() {
+    // Illegal transition: Paused -> Paused. Must return a typed error, not panic.
+    let (env, client, admin) = setup();
+    let reason = String::from_str(&env, "maintenance");
+    client.pause(&admin, &reason);
+
+    let result = client.try_pause(&admin, &reason);
+    assert_eq!(result, Err(Ok(ContractError::AlreadyPaused)));
+
+    // State is unchanged by the rejected transition.
+    let state = client.get_pause_state();
+    assert!(state.paused);
+    assert_eq!(state.reason, Some(String::from_str(&env, "maintenance")));
+}
+
+#[test]
+fn unpause_while_not_paused_is_rejected() {
+    // Illegal transition: Unpaused -> Unpaused. Must return a typed error, not panic.
+    let (_env, client, admin) = setup();
+
+    let result = client.try_unpause(&admin);
+    assert_eq!(result, Err(Ok(ContractError::NotPaused)));
+
+    // State is unchanged by the rejected transition.
+    let state = client.get_pause_state();
+    assert!(!state.paused);
+    assert_eq!(state.reason, None);
 }
