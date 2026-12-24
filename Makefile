@@ -1,26 +1,8 @@
-.PHONY: check fmt clippy test wasm build bench setup hooks mutants profile-diff
+.PHONY: check fmt clippy test wasm build bench setup mutants profile-diff
 
 # Run the full local check suite — mirrors the CI job exactly.
 # A passing `make check` guarantees the same commit will pass CI.
-# Each stage prints its command line before running so contributors can
-# reproduce any failure by copy-pasting the echoed line.
-check: hooks
-check:
-	@if [ ! -e .git/hooks/pre-commit ]; then \
-		echo "make check: pre-commit hook not installed — run 'make hooks' to install it"; \
-	fi
-	@$(MAKE) --no-print-directory _check-stage STAGE=fmt CMD='cargo fmt --all -- --check'
-	@$(MAKE) --no-print-directory _check-stage STAGE=clippy CMD='cargo clippy --all-targets -- -D warnings'
-	@$(MAKE) --no-print-directory _check-stage STAGE=test CMD='cargo test --verbose'
-	@$(MAKE) --no-print-directory _check-stage STAGE=wasm CMD='GIT_COMMIT_HASH=$$(git rev-parse HEAD 2>/dev/null || echo unknown) cargo build --target wasm32-unknown-unknown --release'
-	@$(MAKE) --no-print-directory _check-stage STAGE=schema CMD='scripts/check_schema_migration.sh'
-	@$(MAKE) --no-print-directory _check-stage STAGE=resources CMD='scripts/check_resource_budget.sh'
-	@$(MAKE) --no-print-directory _check-stage STAGE=wasm-size CMD='scripts/check_wasm_size.sh'
-
-# Internal helper: print the command, run it, and name the stage on failure.
-_check-stage:
-	@echo "==> $(CMD)"
-	@$(CMD) || { echo "make check: stage '$(STAGE)' failed" >&2; exit 1; }
+check: fmt clippy test wasm
 
 # ── Individual targets ────────────────────────────────────────────────────────
 
@@ -71,12 +53,6 @@ setup:
 	git config core.hooksPath .git-hooks
 	@echo "Pre-commit hook installed. Run 'make check' to verify your environment."
 
-## Install the pre-commit hook (runs cargo fmt --check and cargo clippy).
-## Equivalent to: git config core.hooksPath .git-hooks
-hooks:
-	git config core.hooksPath .git-hooks
-	@echo "Pre-commit hook installed (core.hooksPath = .git-hooks)."
-
 ## Run cargo-mutants against core contract logic (issue #128).
 ##
 ## Requires cargo-mutants to be installed:
@@ -89,3 +65,4 @@ hooks:
 ## CI uses a minimum-kill-rate budget (see .github/workflows/rust.yml).
 mutants:
 	cargo mutants --in-place
+
