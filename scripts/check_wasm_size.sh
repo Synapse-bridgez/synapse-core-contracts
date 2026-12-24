@@ -46,6 +46,7 @@ done
 if [[ ! -f "$WASM" ]]; then
   echo "ERROR: size gate: release WASM not found at:" >&2
   echo "  $WASM" >&2
+  echo "  (would have been compared against limit file: $BASELINE_FILE)" >&2
   echo "The size gate cannot pass without a built artifact." >&2
   echo "Build it first by running the wasm build stage of 'make check'" >&2
   echo "(or 'make wasm'), then re-run this script." >&2

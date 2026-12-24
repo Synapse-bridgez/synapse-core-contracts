@@ -14,6 +14,16 @@ if [[ ! -f "$MANIFEST" ]]; then
   exit 1
 fi
 
+# Read the manifest up front so an unreadable/unparseable file (permission
+# denied, I/O error, binary garbage) fails with the resolved path and the
+# underlying error text, distinct from a genuine schema mismatch below.
+MANIFEST_RESOLVED="$(cd "$(dirname "$MANIFEST")" && pwd)/$(basename "$MANIFEST")"
+if ! MANIFEST_READ_ERROR="$(cat "$MANIFEST" 2>&1 1>/dev/null)"; then
+  echo "error: could not read migration manifest: $MANIFEST_RESOLVED" >&2
+  echo "       ${MANIFEST_READ_ERROR}" >&2
+  exit 1
+fi
+
 # Extract the schema_version reported by the release WASM (or override via env).
 REPORTED_VERSION="${SCHEMA_VERSION:-}"
 if [[ -z "$REPORTED_VERSION" ]]; then
