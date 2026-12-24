@@ -34,3 +34,57 @@ fn event_decoder_covers_catalogued_topics() {
     let _ = client.try_add_transaction_tag(&relay, &1u64, &tag);
     assert_eq!(env.events().all().len() - before, 1u32);
 }
+
+// ─── Collateral-bond event conformance (issue #593) ──────────────────────────
+
+use soroban_sdk::{symbol_short, Symbol, TryFromVal};
+use soroban_sdk::testutils::Ledger as _;
+
+use crate::events::{emit_bond, EventCollateralBonded};
+use crate::types::ContractError;
+
+/// A zero-amount bond is rejected with the typed `ZeroAmount` error and emits
+/// no event at all (issue #593): the guard runs before any publish.
+#[test]
+fn zero_amount_bond_is_rejected_and_emits_no_event() {
+    let env = Env::default();
+    let signer = Address::generate(&env);
+    let before = env.events().all().len();
+
+    let res = emit_bond(&env, &signer, 0, 0);
+
+    assert_eq!(res, Err(ContractError::ZeroAmount));
+    assert_eq!(env.events().all().len(), before);
+}
+
+/// A valid bond emits exactly one event under the catalogued `synapse`/
+/// `bonded` topics, whose data decodes to the fixture-pinned
+/// `EventCollateralBonded` payload (amount, ledger, signer, total).
+#[test]
+fn valid_bond_emits_catalogued_bonded_event() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let signer = Address::generate(&env);
+    let before = env.events().all().len();
+
+    let res = emit_bond(&env, &signer, 10_000, 10_000);
+
+    assert_eq!(res, Ok(()));
+    let events = env.events().all();
+    assert_eq!(events.len() - before, 1u32);
+    let (_, topics, data) = events.get_unchecked(events.len() - 1);
+
+    // Topic verification — matches EVENTS.md and the committed fixture.
+    assert_eq!(topics.len(), 2);
+    let t0 = Symbol::try_from_val(&env, &topics.get_unchecked(0)).unwrap();
+    let t1 = Symbol::try_from_val(&env, &topics.get_unchecked(1)).unwrap();
+    assert_eq!(t0, symbol_short!("synapse"));
+    assert_eq!(t1, symbol_short!("bonded"));
+
+    // Payload verification — field order and values pinned by the snapshot.
+    let payload = EventCollateralBonded::try_from_val(&env, &data).unwrap();
+    assert_eq!(payload.amount, 10_000);
+    assert_eq!(payload.total, 10_000);
+    assert_eq!(payload.ledger, env.ledger().sequence());
+    assert_eq!(payload.signer, signer);
+}
