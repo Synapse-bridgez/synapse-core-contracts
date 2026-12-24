@@ -10,6 +10,12 @@
 
 set -e
 
+if ! command -v cargo > /dev/null 2>&1; then
+    echo "error: 'cargo' not found on PATH. Install Rust via https://rustup.rs/ or add it to your PATH." >&2
+    echo "To skip this hook for a docs-only commit, use: git commit --no-verify" >&2
+    exit 1
+fi
+
 echo "==> cargo fmt --check"
 if ! cargo fmt --all -- --check; then
     echo "" >&2

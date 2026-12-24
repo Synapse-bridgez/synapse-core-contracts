@@ -6,6 +6,8 @@
 # stderr when it exits non-zero, so CI logs and local runs always identify
 # the failing step by name.
 check: hooks
+check:
+	@if [ ! -e .git-hooks/pre-commit ]; then \
 	@if [ ! -e .git/hooks/pre-commit ]; then \
 		echo "make check: pre-commit hook not installed — run 'make hooks' to install it"; \
 	fi

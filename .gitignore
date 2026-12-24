@@ -10,6 +10,9 @@ mutants.out/
 /test_snapshots
 **/*.snap.new
 **/*.snap
+# Hand-maintained event fixture snapshots are intentionally tracked.
+# See test_event_snapshots.rs and fixtures/event_snapshots/.
+!fixtures/event_snapshots/*.snap
 
 # IDE and editor files
 .idea/
