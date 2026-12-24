@@ -29,6 +29,8 @@
 # `exceeds_with_baseline`, instead of re-reading resource_baseline.toml per
 # check. This script still passes the path once; the single parse happens in
 # the Rust harness.
+# Fix #635: report the failing check target name (and command line) to stderr
+# before exiting non-zero so `make check` aborts are easy to locate in logs.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
