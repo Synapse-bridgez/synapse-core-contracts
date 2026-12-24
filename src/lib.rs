@@ -17,6 +17,7 @@ use soroban_sdk::{contract, contractimpl, Address, Env, String};
 
 mod admin;
 mod events;
+mod migration;
 mod storage;
 mod types;
 mod validation;
