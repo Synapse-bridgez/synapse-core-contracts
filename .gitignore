@@ -41,6 +41,11 @@ lcov.info
 # Tool build artifacts
 /tools/export-test-vectors/target
 
+# Test snapshots
+**/*.snap.new
+**/snapshots/*.pending.snap
+# Build artifacts not needed in PRs
+target/
 # Temporary file written by export-test-vectors --output before verification
 test-vectors.json.tmp
 

@@ -108,3 +108,27 @@ fn duplicate_tag_at_limit_is_rejected() {
     let result = client.try_add_transaction_tag(&relay, &1u64, &dup);
     assert_eq!(result, Err(Ok(ContractError::TagLimitExceeded)));
 }
+
+// ─── C-extra: amount-ceiling boundary (issue #594) ───────────────────────────
+
+/// An amount equal to the ceiling is valid; an amount one above is rejected.
+///
+/// Regression test for issue #594: `validate_amount_ceiling` previously
+/// accepted amounts above the ceiling. The check is strictly-greater-than:
+/// `amount == ceiling` succeeds, `amount == ceiling + 1` returns
+/// `ContractError::AmountExceedsCeiling`.
+#[test]
+fn amount_at_ceiling_is_accepted_and_above_is_rejected() {
+    let (env, client, _admin, relay) = setup();
+    let ceiling = crate::MAX_TRANSFER_AMOUNT;
+    // At the ceiling: must succeed.
+    assert_eq!(
+        client.try_register_callback(&relay, &100u64, &ceiling),
+        Ok(Ok(()))
+    );
+    // One above the ceiling: must fail with AmountExceedsCeiling.
+    assert_eq!(
+        client.try_register_callback(&relay, &101u64, &(ceiling + 1)),
+        Err(Ok(crate::types::ContractError::AmountExceedsCeiling))
+    );
+}

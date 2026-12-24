@@ -1,3 +1,14 @@
+//! Shared types, constants, and the contract error enum.
+//!
+//! This module holds the minimal surface backing issues #469–#472: the
+//! `ContractError` enum (with a distinct code per admin guard for #469, a
+//! `ZeroAmount` code for #472, and a `TagLimitExceeded` code for #471 whose
+//! supplied count/limit travel in an event), the storage keys, and the
+//! `PauseState` snapshot returned by the `get_pause_state` query (#470).
+
+use soroban_sdk::{contracterror, contracttype, String};
+
+/// Maximum number of tags that may be attached to a single transaction.
 //! Shared types, storage keys, and error codes for `synapse-core-contract`.
 //!
 //! All persistent state is keyed through [`StorageKey`] so that storage layout
@@ -46,6 +57,32 @@ pub enum DataKey {
 }
 
 /// Snapshot of the contract's pause state, returned by `get_pause_state`.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PauseState {
+    /// Whether the contract is currently paused.
+    pub paused: bool,
+    /// The reason recorded when pause was engaged, if any.
+    pub reason: Option<String>,
+}
+
+/// A minimal on-chain transaction record.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Transaction {
+    /// The transaction identifier.
+    pub id: u64,
+    /// The transferred amount.
+    pub amount: i128,
+}
+
+/// Contract error codes.
+///
+/// Every variant is a stable, documented code (see `docs/error-codes.md`).
+/// The admin guards in `crate::admin` each return a distinct variant
+/// (issue #469) so a caller can tell which precondition failed.
+#[contracterror]
+#[derive(Copy, Clone, Debug, Eq, PartialEq)]
 /// Every persistent entry is namespaced under one of these variants so that
 /// upgrades can reason about the full storage surface.
 ///
