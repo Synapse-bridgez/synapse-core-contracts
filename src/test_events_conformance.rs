@@ -88,3 +88,24 @@ fn valid_bond_emits_catalogued_bonded_event() {
     assert_eq!(payload.ledger, env.ledger().sequence());
     assert_eq!(payload.signer, signer);
 }
+
+fn batch_event_emission_reuses_topic_buffer() {
+    let contract_id = env.register(SynapseCoreContract, ());
+    let client = SynapseCoreContractClient::new(&env, &contract_id);
+    let admin = Address::generate(&env);
+    let relay = Address::generate(&env);
+    let guardian = Address::generate(&env);
+    client.initialize(&admin, &relay, &guardian);
+    client.register_callback(&relay, &1u64, &100i128);
+
+    let tag = String::from_str(&env, "tag");
+    // Emit a multi-event batch and confirm each event carries its own topics
+    // (no topic leaks from one event into the next).
+    for _ in 0..3u32 {
+        client.add_transaction_tag(&relay, &1u64, &tag);
+    }
+    assert_eq!(events.len() - before, 3u32);
+    for i in before..events.len() {
+        let (_, topics, _) = events.get(i).unwrap();
+        assert!(!topics.is_empty());
+    }

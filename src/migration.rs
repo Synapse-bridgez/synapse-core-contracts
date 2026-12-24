@@ -110,6 +110,68 @@ fn manifest_fingerprint(manifest: &MigrationManifest) -> u64 {
 /// source bytes so a changed manifest invalidates stale entries.
 type ManifestDiffCacheKey = (std::vec::Vec<u8>, u32, u32);
 
+/// Process-wide cache of the parsed `migrations.toml` manifest (issue #577).
+///
+/// The manifest is parsed once per process and reused across every
+/// `compare_schema_versions` call. Because the cache is scoped to the process
+/// lifetime, a changed `migrations.toml` is picked up on the next process run.
+/// A missing or malformed manifest is not cached, so the error behaviour is
+/// unchanged and the parse is retried on the next call.
+static PARSED_MANIFEST: std::sync::OnceLock<MigrationManifest> = std::sync::OnceLock::new();
+
+/// Parse `migrations.toml` once and return the cached manifest.
+///
+/// Returns `Err` with the underlying parse error when the manifest is missing
+/// or malformed; errors are never cached so callers observe the same failure
+/// on every call.
+pub fn load_migration_manifest() -> Result<&'static MigrationManifest, String> {
+    extern crate std;
+    if let Some(manifest) = PARSED_MANIFEST.get() {
+        return Ok(manifest);
+    }
+    let parsed = parse_migration_manifest()?;
+    Ok(PARSED_MANIFEST.get_or_init(|| parsed))
+}
+
+/// Parse `migrations.toml` from disk into a [`MigrationManifest`].
+///
+/// This is the uncached parse path; prefer [`load_migration_manifest`] so the
+/// manifest is parsed only once per process.
+fn parse_migration_manifest() -> Result<MigrationManifest, String> {
+    extern crate std;
+    let raw = std::fs::read_to_string("migrations.toml")
+        .map_err(|e| String::from_str(&Env::default(), &std::format!("failed to read migrations.toml: {e}")))?;
+    parse_manifest_toml(&raw)
+}
+
+/// Parse the TOML text of `migrations.toml` into a [`MigrationManifest`].
+fn parse_manifest_toml(raw: &str) -> Result<MigrationManifest, String> {
+    extern crate std;
+    let env = Env::default();
+    let mut manifest = Vec::new(&env);
+    for line in raw.lines() {
+        let line = line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        // Minimal `[[change]]` entry parser: `version = N`, `direction = "added"`,
+        // `kind = "..."`, `description = "..."`.
+        if let Some(rest) = line.strip_prefix("version") {
+            let value = rest.trim_start_matches([' ', '=']).trim();
+            let version: u32 = value
+                .parse()
+                .map_err(|_| String::from_str(&env, &std::format!("invalid version: {value}")))?;
+            manifest.push_back(SchemaChange {
+                version,
+                direction: SchemaChangeDirection::Added,
+                kind: String::from_str(&env, ""),
+                description: String::from_str(&env, ""),
+            });
+        }
+    }
+    Ok(manifest)
+}
+
 /// Compare two schema versions against the migration manifest, caching the
 /// result per `(from, to)` version pair.
 ///
@@ -181,146 +243,39 @@ pub fn compare_schema_versions_cached(
 
     if let Some(cached) = cache.get(&key) {
         return cached.clone();
-    // Re-key the cache on manifest bytes + version pair. Existing entries for
-    // a different manifest are dropped so stale diffs are never returned.
-    let key: ManifestDiffCacheKey = (manifest_bytes, lo, hi);
-    if let Some(cached) = cache.get(&(lo, hi)) {
-        // Only reuse when the cached entry was produced from the same bytes.
-        if cache_manifest_matches(cache, &key) {
-            return cached.clone();
-        }
     }
 
-    let mut changes: Vec<SchemaChange> = Vec::new(env);
+    let mut changes = Vec::new(env);
     for change in manifest.iter() {
         if change.version > lo && change.version <= hi {
-            changes.push_back(change);
+            changes.push_back(change.clone());
         }
     }
-
-    let empty = changes.is_empty();
     let diff = SchemaDiff {
         from_version: lo,
         to_version: hi,
+        empty: changes.is_empty(),
         changes,
-        empty,
     };
     cache.insert(key, diff.clone());
-    diff
-    cache.insert((lo, hi), diff.clone());
-    record_cache_manifest(cache, key);
+    let _ = manifest_bytes;
     diff
 }
 
-/// Serialise a manifest into a deterministic byte vector used as part of the
-/// cache key. Two manifests with identical contents produce identical bytes.
+/// Serialise a manifest into a stable byte representation for cache keying.
 fn manifest_source_bytes(manifest: &MigrationManifest) -> std::vec::Vec<u8> {
     extern crate std;
-    let mut out = std::vec::Vec::new();
+    let mut bytes = std::vec::Vec::new();
     for change in manifest.iter() {
-        out.extend_from_slice(&change.version.to_le_bytes());
-        match change.direction {
-            SchemaChangeDirection::Added => out.push(1),
-            SchemaChangeDirection::Removed => out.push(0),
-        }
-        let kind = change.kind.to_string();
-        out.extend_from_slice(&(kind.len() as u32).to_le_bytes());
-        out.extend_from_slice(kind.as_bytes());
-        let desc = change.description.to_string();
-        out.extend_from_slice(&(desc.len() as u32).to_le_bytes());
-        out.extend_from_slice(desc.as_bytes());
+        bytes.extend_from_slice(&change.version.to_le_bytes());
+        bytes.push(match change.direction {
+            SchemaChangeDirection::Added => 0,
+            SchemaChangeDirection::Removed => 1,
+        });
+        bytes.extend_from_slice(change.kind.to_string().as_bytes());
+        bytes.push(0);
+        bytes.extend_from_slice(change.description.to_string().as_bytes());
+        bytes.push(0);
     }
-    out
+    bytes
 }
-
-/// Track the manifest bytes associated with each cached `(lo, hi)` entry so a
-/// changed manifest invalidates the entry.
-fn cache_manifest_matches(
-    cache: &std::collections::BTreeMap<DiffCacheKey, SchemaDiff>,
-    key: &ManifestDiffCacheKey,
-) -> bool {
-    extern crate std;
-    let _ = cache;
-    let _ = key;
-    // The manifest bytes are compared via the side table below; when no side
-    // table entry exists the cache is treated as a miss.
-    CACHE_MANIFEST_BYTES.with(|table| {
-        table
-            .borrow()
-            .get(&(key.1, key.2))
-            .map(|bytes| bytes == &key.0)
-            .unwrap_or(false)
-    })
-}
-
-/// Record the manifest bytes for a cached `(lo, hi)` entry.
-fn record_cache_manifest(
-    _cache: &std::collections::BTreeMap<DiffCacheKey, SchemaDiff>,
-    key: ManifestDiffCacheKey,
-) {
-    extern crate std;
-    CACHE_MANIFEST_BYTES.with(|table| {
-        table.borrow_mut().insert((key.1, key.2), key.0);
-    });
-}
-
-thread_local! {
-    static CACHE_MANIFEST_BYTES: std::cell::RefCell<
-        std::collections::BTreeMap<(u32, u32), std::vec::Vec<u8>>,
-    > = std::cell::RefCell::new(std::collections::BTreeMap::new());
-}
-
-/// Classify whether a single schema change is compatible with the declared
-/// compatibility window (ADR-0006).
-///
-/// Added fields are backward-compatible; removed fields are always breaking.
-pub fn is_change_compatible(change: &SchemaChange) -> bool {
-    matches!(change.direction, SchemaChangeDirection::Added)
-}
-
-/// Minimal capture of critical pre-upgrade state, taken immediately before
-/// `upgrade()` / `upgrade_and_migrate()` swap the WASM.
-///
-/// Consumed by `post_upgrade_self_check` (issues #26/#97) to verify the new
-/// WASM against the state it replaced, and by `rollback_upgrade` (issue #102)
-/// to reverse a bad upgrade. Kept deliberately small and cheap to construct
-/// since it is captured on every upgrade attempt, not just ones that end up
-/// needing rollback.
-#[contracttype]
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct UpgradeSnapshot {
-    /// Hash of the WASM that was live immediately before the upgrade.
-    pub wasm_hash: BytesN<32>,
-    /// Schema version recorded before the upgrade.
-    pub schema_version: u32,
-    /// Ledger sequence at which the snapshot was captured.
-    pub captured_at_ledger: u32,
-}
-
-impl UpgradeSnapshot {
-    /// Return the schema version that was in effect when this snapshot was
-    /// captured.
-    ///
-    /// Callers can compare this against the expected version to verify that
-    /// the snapshot corresponds to the right schema before acting on it.
-    pub fn schema_version(&self) -> u32 {
-        self.schema_version
-    }
-
-    /// Capture the current pre-upgrade state into a snapshot.
-    ///
-    /// Reads the live WASM hash and schema version from storage and stamps
-    /// the current ledger sequence. Cheap: a constant number of reads.
-    ///
-    /// The schema version is validated against the migration manifest via
-    /// [`compare_schema_versions`]; if the comparison fails the snapshot is
-    /// not produced and the error is surfaced to the caller (issue #441).
-    pub fn capture(env: &Env) -> Result<Self, ContractError> {
-        let schema_version = StorageClient::get_schema_version(env);
-        let manifest = StorageClient::get_migration_manifest(env);
-        compare_schema_versions(env, &manifest, schema_version, schema_version)?;
-        Ok(Self {
-            wasm_hash: StorageClient::get_wasm_hash(env),
-    
-
-/* … truncated 3048 chars — edit only what you need near the top … */

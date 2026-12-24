@@ -81,6 +81,13 @@ pub struct SchemaDiff {
     pub changes: Vec<String>,
 }
 
+impl SchemaDiff {
+    /// Issue #574: True when no fields changed, so rendering can be skipped.
+    pub fn is_empty(&self) -> bool {
+        self.changes.is_empty()
+    }
+}
+
 pub struct UpgradeSnapshot {
     pub from_version: u32,
     pub to_version: u32,
@@ -104,6 +111,24 @@ pub fn capture(old_version: u32, new_version: u32) -> UpgradeSnapshot {
         to_version: new_version,
         schema_diff,
     }
+}
+
+// ============================================================================
+// Issue #574: Short-circuit rendering of an empty schema diff
+// ============================================================================
+
+pub fn render_schema_diff(diff: &SchemaDiff) -> String {
+    // Issue #574: Skip walking fields and allocating a buffer when nothing changed.
+    if diff.is_empty() {
+        return String::new();
+    }
+
+    let mut out = String::new();
+    for change in &diff.changes {
+        out.push_str(change);
+        out.push('\n');
+    }
+    out
 }
 
 // ============================================================================
