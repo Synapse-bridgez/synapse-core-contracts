@@ -220,6 +220,3 @@ the Redis-based deduplication in the off-chain service. D
 
 <!-- handsoff-issue-546 -->
 - #546: COST_MODEL.md numbers no longer match resource_baseline.toml
-
-<!-- handsoff-issue-585 -->
-- #585: docs/adr/README.md index is missing the newer ADRs

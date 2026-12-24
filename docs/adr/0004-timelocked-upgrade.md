@@ -57,6 +57,3 @@ overridable via `set_upgrade_delay`.
 - `src/lib.rs` — `propose_upgrade`, `finalize_upgrade`, `cancel_upgrade`
 - `src/test_upgrade_safety.rs`
 - THREAT_MODEL.md §8 R-05
-- `EVENTS.md` — "Upgrade events" section documents the `up_prop` / `up_fin` /
-  `up_can` / `up_rbk` lifecycle events emitted by `events_restoration.rs`
-- `docs/adr/0005-upgrade-and-migrate.md` — upgrade and migration flow

@@ -30,8 +30,10 @@ pub fn get_transaction(env: &Env, tx_id: &Symbol) -> Option<StoredTransaction> {
 }
 
 pub fn has_transaction(env: &Env, tx_id: &Symbol) -> bool {
-    let key = (symbol_short!("tx"), tx_id);
-    env.storage().persistent().has(&key)
+    match get_transaction(env, tx_id) {
+        Some(tx) => env.ledger().sequence() as u64 <= tx.expiry,
+        None => false,
+    }
 }
 
 // ============================================================================

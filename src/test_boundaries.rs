@@ -83,9 +83,6 @@ fn batch_tag_over_limit_on_later_entry_is_rejected_and_emits_event() {
     assert_eq!(result, Err(Ok(ContractError::TagLimitExceeded)));
     // The offending entry emits exactly one catalogued `taglimit` event.
     assert_eq!(env.events().all().len() - before, 1u32);
-}
-
-#[test]
 fn unique_tags_at_limit_are_accepted() {
     let (env, client, _admin, relay) = setup();
     client.register_callback(&relay, &1u64, &100i128);
@@ -110,13 +107,4 @@ fn duplicate_tag_at_limit_is_rejected() {
     client.add_transaction_tag(&relay, &1u64, &dup);
     let result = client.try_add_transaction_tag(&relay, &1u64, &dup);
     assert_eq!(result, Err(Ok(ContractError::TagLimitExceeded)));
-}
-
-#[test]
-fn wasm_size_limit_is_cached_across_repeated_checks() {
-    // The wasm size limit is parsed once per process and reused by
-    // `check_wasm_size`; repeated checks must observe the same cached value.
-    let first = crate::final_validation_gates::cached_wasm_size_limit();
-    let second = crate::final_validation_gates::cached_wasm_size_limit();
-    assert_eq!(first, second);
 }

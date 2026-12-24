@@ -1,4 +1,10 @@
-//! Migration metadata, schema-version diffing and the pre-upgrade snapshot.
+//! Migration-metadata manifest and schema-version diffing.
+//!
+//! This module provides the on-chain-adjacent metadata used by the off-chain
+//! `compare_schema_versions()` tooling. It records, per schema version, the
+//! additive storage/semantic changes introduced by that version so operators
+//! planning a multi-version upgrade can mechanically assemble the cumulative
+//! diff instead of reading prose in `CHANGELOG.md`/`DECISIONS.md`.
 //!
 //! ## Design (ADR-0005)
 //!
@@ -7,10 +13,10 @@
 //!   simulation/dry-run surfaces the failure rather than allowing partial
 //!   mainnet execution.
 //! * Migrations larger than one call require a resumable multi-call state
-//!   machine; that is out of scope for v1 and must be designed per ADR-0005
-//!   before any production migration that would exceed the bound.
-//! * On any `Err`, Soroban aborts the invocation and rolls storage back, so a
-//!   failed migration leaves the ledger byte-for-byte identical to the
+//!   machine; that is **out of scope for v1** and must be designed per
+//!   ADR-0005 before any production migration that would exceed the bound.
+//! * On any `Err`, Soroban aborts the invocation and rolls storage back, so
+//!   a failed migration leaves the ledger byte-for-byte identical to the
 //!   pre-call state (and the WASM swap never runs).
 //!
 //! The tooling here is strictly read-only and informational: it never performs
@@ -32,22 +38,6 @@ pub enum SchemaChangeDirection {
     Removed,
 }
 
-use crate::storage::StorageClient;
-use crate::types::ContractError;
-
-/// Registry id of the no-op migration.
-pub const MIGRATION_NOOP: u32 = 1;
-/// Registry id of the marker-writing migration.
-pub const MIGRATION_WRITE_MARKER: u32 = 2;
-/// Registry id of the deliberately failing migration (atomic-revert fixture).
-pub const MIGRATION_FAIL_AFTER_WRITE: u32 = 3;
-
-/// Upper bound on storage entries a single migration may touch (ADR-0005).
-pub const MAX_MIGRATION_STORAGE_TOUCHES: u32 = 64;
-
-/// Storage entries touched by the marker-writing migration.
-const MARKER_TOUCHES: u32 = 2;
-
 /// A single documented change introduced by a schema version.
 #[contracttype]
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -64,9 +54,8 @@ pub struct SchemaChange {
 
 /// The migration-metadata manifest: an ordered list of documented changes.
 ///
-/// Entries are ordered by ascending `version`. The manifest is the single
-/// data source for the off-chain diff tool (`src/bin/compare_schema_versions.rs`)
-/// and for [`compare_schema_versions`].
+/// Entries are expected to be ordered by ascending `version`. The manifest is
+/// the single data source for the off-chain diff tool.
 pub type MigrationManifest = Vec<SchemaChange>;
 
 /// Result of comparing two schema versions.
@@ -290,14 +279,13 @@ pub fn is_change_compatible(change: &SchemaChange) -> bool {
 }
 
 /// Minimal capture of critical pre-upgrade state, taken immediately before
-/// `upgrade()` / `upgrade_and_migrate()` / `finalize_upgrade()` swap the WASM.
+/// `upgrade()` / `upgrade_and_migrate()` swap the WASM.
 ///
-/// Consumed by the post-upgrade self-check (issues #26/#97) to verify the new
+/// Consumed by `post_upgrade_self_check` (issues #26/#97) to verify the new
 /// WASM against the state it replaced, and by `rollback_upgrade` (issue #102)
 /// to reverse a bad upgrade. Kept deliberately small and cheap to construct
 /// since it is captured on every upgrade attempt, not just ones that end up
-/// needing rollback. Field set is part of the rollback ABI: never rename or
-/// reorder, only append.
+/// needing rollback.
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct UpgradeSnapshot {

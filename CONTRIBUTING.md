@@ -73,8 +73,7 @@ This installs the project's git hooks. The hook lives at
 `.git-hooks/pre-commit` and runs `cargo fmt --check` and `cargo clippy`
 before every commit — the same gates CI enforces.
 
-The hook is installed automatically the first time you run `make check`
-(which depends on the `hooks` target). You can also install it explicitly:
+To point git at the hook, run:
 
 ```bash
 make hooks
@@ -86,11 +85,21 @@ which is a shortcut for:
 git config core.hooksPath .git-hooks
 ```
 
-You can confirm it took effect with `git config core.hooksPath`, which should
-print `.git-hooks`. Re-running `make hooks` is safe and idempotent.
+Run it once per clone. You can confirm it took effect with
+`git config core.hooksPath`, which should print `.git-hooks`.
 
-When a check fails, the hook prints the command that fixes it
-(`cargo fmt --all` for formatting, `cargo clippy --fix` for lints).
+If you prefer to install the hook manually, run:
+
+```bash
+git config core.hooksPath .git-hooks
+```
+
+This is the same command `make setup` uses; the hook lives at
+`.git-hooks/pre-commit`. When a check fails, the hook prints the command that
+fixes it (`cargo fmt --all` for formatting, `cargo clippy --fix` for lints).
+
+`make check` runs a preflight that warns (without failing) when the hook is
+not installed, so you know your local gates differ from CI.
 
 ### Full check suite
 
@@ -219,6 +228,13 @@ Before opening a PR that makes a consequential design choice, check whether
 an ADR already exists for it. If not, add one — the [`docs/adr/README.md`](./docs/adr/README.md)
 has a template and guidance on what "consequential" means.
 
-ADRs live forever and are never deleted. If a decis
+ADRs live forever and are never deleted. If a decision is reversed, add a new
+ADR that supersedes the old one and link them.
 
-/* … truncated 208 chars — edit only what you need near the top … */
+---
+
+## Issue tracker
+
+- Bug reports and feature requests go i
+
+/* … truncated 235 chars — edit only what you need near the top … */
