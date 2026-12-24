@@ -6,6 +6,23 @@
 /mutants.out/
 mutants.out/
 
+# Soroban / cargo test snapshots
+/test_snapshots
+**/*.snap.new
+**/*.snap
+
+# IDE and editor files
+.idea/
+.vscode/
+*.iml
+*.swp
+*.swo
+.DS_Store
+
+# Environment and secrets
+.env
+.env.*
+!.env.example
 # Coverage and profiling
 /coverage/
 *.profraw
@@ -47,3 +64,7 @@ test-vectors.json.tmp
 *.swo
 *~
 .DS_Store
+
+# Cargo mutants output
+mutants.out/
+mutants.out.old/

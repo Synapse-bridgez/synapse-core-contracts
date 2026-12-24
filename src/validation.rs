@@ -12,7 +12,9 @@
 //! equal to the ceiling is valid, but `amount > resolved_ceiling` must return
 //! `ContractError::AmountExceedsCeiling`.
 
-use crate::types::ContractError;
+use soroban_sdk::{String, Vec};
+
+use crate::types::{ContractError, Transaction, MAX_TAGS_PER_TRANSACTION};
 
 /// Reject `amount` above `resolved_ceiling`.
 ///
@@ -32,10 +34,6 @@ pub fn validate_amount_ceiling(amount: i128, resolved_ceiling: i128) -> Result<(
 /// Reject a zero or non-positive `amount` (issue #472).
 ///
 /// Returns `ContractError::ZeroAmount` when `amount <= 0`. Applied to both the
-use soroban_sdk::{String, Vec};
-
-use crate::types::{ContractError, Transaction, MAX_TAGS_PER_TRANSACTION};
-
 /// Validates the tags attached to a transaction.
 ///
 /// Amounts are denominated in stroops (the smallest token unit, 1 token =
@@ -87,7 +85,7 @@ pub fn validate_tags(tags: &Vec<String>) -> Result<(), ContractError> {
 pub fn validate_nonzero_amount(amount: i128) -> Result<(), ContractError> {
     if amount <= 0 {
         return Err(ContractError::ZeroAmount);
-    }
+}
     Ok(())
 }
 /// Returns `ContractError::TooManyTags` when the tag count exceeds
@@ -103,6 +101,8 @@ pub fn validate_tags(tx: &Transaction) -> Result<(), ContractError> {
             return Err(ContractError::InvalidTag(tag));
         }
     }
+    Ok(())
+}
 
 /// Rejects zero and negative values with `ContractError::InvalidAmount` so
 /// that negative amounts cannot flow through to `set_treasury_balance`.
@@ -110,24 +110,9 @@ pub fn validate_nonzero_amount(amount: i128) -> Result<(), ContractError> {
     if amount <= 0 {
         return Err(ContractError::InvalidAmount);
     }
+    Ok(())
+}
+    }
 
     Ok(())
 }
-// NOTE: This file is provided as context only; the change below updates
-// `validate_tags` to reject non-printable-ASCII tag bytes.
-//
-// Inside `validate_tags`, for each tag, before the existing duplicate/count
-// checks, add:
-//
-//     if tag.bytes().any(|b| !(0x20..=0x7E).contains(&b)) {
-//         return Err(ContractError::InvalidTagCharacter);
-//     }
-//
-// This rejects any byte outside printable ASCII (0x20-0x7E), including
-// control characters and non-ASCII UTF-8 bytes, while leaving the existing
-// duplicate-tag and MAX_TAGS_PER_TRANSACTION count-limit behaviour untouched.
-//
-// Unit tests to add:
-// - ASCII tags pass validation.
-// - Non-ASCII tags (e.g. "caf\u{e9}") return InvalidTagCharacter.
-// - Control characters (e.g. "a\nb", "a\0b") return InvalidTagCharacter.
