@@ -1040,7 +1040,7 @@ fn write_and_verify(path: &str, content: &str, expected_count: usize) {
     })();
 
     if let Err(e) = write_result {
-        eprintln!("error: could not write to {tmp_path}: {e}");
+        eprintln!("error: could not write to {path}: {e}");
         let _ = fs::remove_file(&tmp_path);
         process::exit(1);
     }
