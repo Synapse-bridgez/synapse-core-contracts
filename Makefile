@@ -5,36 +5,18 @@
 # Each stage is run in order; on failure the stage name is printed before
 # exiting non-zero so contributors know exactly what broke.
 check: hooks
-check:
-	@if [ ! -e .git/hooks/pre-commit ]; then \
-		echo "make check: pre-commit hook not installed — run 'make hooks' to install it"; \
-	fi
+	@echo "==> cargo fmt --all -- --check"
 	@$(MAKE) --no-print-directory _check-stage STAGE=fmt CMD='cargo fmt --all -- --check'
+	@echo "==> cargo clippy --all-targets -- -D warnings"
 	@$(MAKE) --no-print-directory _check-stage STAGE=clippy CMD='cargo clippy --all-targets -- -D warnings'
+	@echo "==> cargo test --verbose"
 	@$(MAKE) --no-print-directory _check-stage STAGE=test CMD='cargo test --verbose'
+	@echo "==> cargo build --target wasm32-unknown-unknown --release"
 	@$(MAKE) --no-print-directory _check-stage STAGE=wasm CMD='GIT_COMMIT_HASH=$$(git rev-parse HEAD 2>/dev/null || echo unknown) cargo build --target wasm32-unknown-unknown --release'
 
 # Internal helper: run a single check stage and name it on failure.
 _check-stage:
 	@$(CMD) || { echo "make check: stage '$(STAGE)' failed" >&2; exit 1; }
-#
-# Each stage prints its name before running and writes "FAILED: <stage>" to
-# stderr when it exits non-zero, so CI logs and local runs always identify
-# the failing step by name.
-check:
-	@echo "[1/4] fmt" && \
-		cargo fmt --all -- --check || \
-		{ echo "FAILED: fmt" >&2; exit 1; }
-	@echo "[2/4] clippy" && \
-		cargo clippy --all-targets -- -D warnings || \
-		{ echo "FAILED: clippy" >&2; exit 1; }
-	@echo "[3/4] test" && \
-		cargo test --verbose || \
-		{ echo "FAILED: test" >&2; exit 1; }
-	@echo "[4/4] wasm" && \
-		GIT_COMMIT_HASH=$$(git rev-parse HEAD 2>/dev/null || echo unknown) \
-		cargo build --target wasm32-unknown-unknown --release || \
-		{ echo "FAILED: wasm" >&2; exit 1; }
 
 # ── Individual targets ────────────────────────────────────────────────────────
 
@@ -87,8 +69,9 @@ setup:
 
 ## Install the pre-commit hook (runs cargo fmt --check and cargo clippy).
 ## Equivalent to: git config core.hooksPath .git-hooks
+## Idempotent: re-running when already configured is a no-op.
 hooks:
-	git config core.hooksPath .git-hooks
+	@git config core.hooksPath .git-hooks
 	@echo "Pre-commit hook installed (core.hooksPath = .git-hooks)."
 
 ## Run cargo-mutants against core contract logic (issue #128).
