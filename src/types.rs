@@ -17,11 +17,23 @@ use soroban_sdk::{contracterror, contracttype, String};
 
 use soroban_sdk::{contracterror, contracttype, Address, BytesN, String};
 
-/// Storage keys used by the contract.
+/// Maximum number of tags that may be attached to a single transaction.
 ///
-/// Enforced by `crate::storage::add_transaction_tag`. When the bound is
-/// exceeded the contract emits a `taglimit` event carrying the supplied count
-/// and the limit (issue #471).
+/// Enforced by `validate_tags` in `src/validation.rs` and
+/// `crate::storage::add_transaction_tag`. When the bound is exceeded the
+/// contract emits a `taglimit` event carrying the supplied count and the
+/// limit (issue #471).
+///
+/// # Rationale
+///
+/// Each tag is a `String` stored in the per-transaction tag list, so the
+/// bound caps the worst-case storage and CPU cost of a tag write. The value
+/// of 10 is chosen to stay within the resource budget documented in
+/// `COST_MODEL.md` and `resource_baseline.toml`: it keeps the tag list small
+/// enough that a single transaction's tag storage and the linear scan in
+/// `validate_tags` remain well under the per-invocation CPU and memory
+/// ceilings, while still allowing callers to attach a useful set of labels.
+/// Raising this constant requires re-checking those budget numbers.
 pub const MAX_TAGS_PER_TRANSACTION: u32 = 10;
 
 /// Storage keys for the minimal contract state.
