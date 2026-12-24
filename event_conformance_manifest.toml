@@ -1,3 +1,45 @@
+# event_conformance_manifest.toml
+#
+# Canonical ground-truth for every event emitted by synapse-core-contract.
+#
+# PURPOSE
+# -------
+# This file is the single source of truth that the automated conformance test
+# (`src/test_events_conformance.rs`) checks against *both*:
+#   1. `src/events.rs`  — Rust struct fields must match in name, type, and order.
+#   2. `EVENTS.md`      — documented catalogue tables must match every entry here.
+#
+# WHY A MANIFEST INSTEAD OF PROC-MACRO REFLECTION?
+# -------------------------------------------------
+# Soroban's `#[contracttype]` structs are fully compiled away in the release
+# artefact; there is no runtime type-system to reflect over in `no_std` / WASM.
+# A proc-macro approach would add a significant build-time dependency and
+# complexity for marginal gain. Instead, the test parses `events.rs` source
+# text via `include_str!` (zero new dependencies) and compares the extracted
+# fields against this manifest, which is hand-edited and reviewed in the same
+# PR as any event change. The trade-off is documented in DECISIONS.md (ADR note
+# in issue #113).
+#
+# KEEPING THIS IN SYNC
+# --------------------
+# Any change to a `#[contracttype]` struct in `src/events.rs`, to a topic
+# symbol in `EventEmitter`, or to the EVENTS.md catalogue tables requires a
+# matching update here. `make check` (or `cargo test`) enforces this
+# mechanically — the conformance test will fail and block CI until all three
+# artefacts (manifest, code, docs) agree.
+#
+# FIELD TYPES
+# -----------
+# Types are recorded exactly as they appear in `src/events.rs` after stripping
+# `pub` and the field name — i.e. the imported path used by the struct, such
+# as `Address`, `BytesN<32>`, `String`, `u32`, `bool`, `i128`, `u64` and
+# `TransactionStatus` (the module imports these from `soroban_sdk` /
+# `crate::types`). The test normalises internal whitespace before comparing.
+#
+# SEMVER
+# ------
+# schema_version here mirrors `SCHEMA_VERSION` in `src/types.rs`. Bump it
+# together with the on-chain constant on any breaking event-schema change.
 # Event conformance manifest
 
 schema_version = 1
@@ -22,11 +64,11 @@ emitter_fn  = "initialised"
 
 [[event.fields]]
 name = "admin"
-type = "soroban_sdk::Address"
+type = "Address"
 
 [[event.fields]]
 name = "relay_signer"
-type = "soroban_sdk::Address"
+type = "Address"
 
 [[event.fields]]
 name = "ledger"
@@ -152,11 +194,11 @@ emitter_fn  = "admin_transfer_proposed"
 
 [[event.fields]]
 name = "current_admin"
-type = "soroban_sdk::Address"
+type = "Address"
 
 [[event.fields]]
 name = "proposed_admin"
-type = "soroban_sdk::Address"
+type = "Address"
 
 [[event.fields]]
 name = "ledger"
@@ -171,11 +213,11 @@ emitter_fn  = "admin_transferred"
 
 [[event.fields]]
 name = "old_admin"
-type = "soroban_sdk::Address"
+type = "Address"
 
 [[event.fields]]
 name = "new_admin"
-type = "soroban_sdk::Address"
+type = "Address"
 
 [[event.fields]]
 name = "ledger"
@@ -190,11 +232,11 @@ emitter_fn  = "relay_signer_rotated"
 
 [[event.fields]]
 name = "old_signer"
-type = "soroban_sdk::Address"
+type = "Address"
 
 [[event.fields]]
 name = "new_signer"
-type = "soroban_sdk::Address"
+type = "Address"
 
 [[event.fields]]
 name = "ledger"
@@ -209,11 +251,11 @@ emitter_fn  = "contract_upgraded"
 
 [[event.fields]]
 name = "admin"
-type = "soroban_sdk::Address"
+type = "Address"
 
 [[event.fields]]
 name = "new_wasm_hash"
-type = "soroban_sdk::BytesN<32>"
+type = "BytesN<32>"
 
 [[event.fields]]
 name = "ledger"
@@ -236,7 +278,7 @@ type = "bool"
 
 [[event.fields]]
 name = "admin"
-type = "soroban_sdk::Address"
+type = "Address"
 
 [[event.fields]]
 name = "ledger"
@@ -274,7 +316,7 @@ emitter_fn  = "withdrawal_proposed"
 
 [[event.fields]]
 name = "proposed_by"
-type = "soroban_sdk::Address"
+type = "Address"
 
 [[event.fields]]
 name = "amount"
@@ -282,7 +324,7 @@ type = "i128"
 
 [[event.fields]]
 name = "destination"
-type = "soroban_sdk::Address"
+type = "Address"
 
 [[event.fields]]
 name = "ledger"
@@ -297,7 +339,7 @@ emitter_fn  = "withdrawal_executed"
 
 [[event.fields]]
 name = "authorized_by"
-type = "soroban_sdk::Address"
+type = "Address"
 
 [[event.fields]]
 name = "amount"
@@ -305,7 +347,7 @@ type = "i128"
 
 [[event.fields]]
 name = "destination"
-type = "soroban_sdk::Address"
+type = "Address"
 
 [[event.fields]]
 name = "treasury_balance"
@@ -319,6 +361,8 @@ topic       = "batch"
 emitter_fn  = "batch_processed"
 
 [[event.fields]]
+name = "caller"
+type = "Address"
 name = "batch_id"
 type = "String"
 
@@ -333,6 +377,429 @@ type = "u32"
 # ─────────────────────────────────────────────────────────────────────────────
 
 [[event]]
+struct_name = "EventRelaySignerAdded"
+topic       = "rs_add"
+emitter_fn  = "relay_signer_added"
+
+[[event.fields]]
+name = "admin"
+type = "Address"
+
+[[event.fields]]
+name = "signer"
+type = "Address"
+
+[[event.fields]]
+name = "ledger"
+type = "u32"
+
+# ─────────────────────────────────────────────────────────────────────────────
+
+[[event]]
+struct_name = "EventRelaySignerRemoved"
+topic       = "rs_rm"
+emitter_fn  = "relay_signer_removed"
+
+[[event.fields]]
+name = "admin"
+type = "Address"
+
+[[event.fields]]
+name = "signer"
+type = "Address"
+
+[[event.fields]]
+name = "ledger"
+type = "u32"
+
+# ─────────────────────────────────────────────────────────────────────────────
+
+[[event]]
+struct_name = "EventRelaySignerChangeProposed"
+topic       = "rs_prop"
+emitter_fn  = "relay_signer_change_proposed"
+
+[[event.fields]]
+name = "admin"
+type = "Address"
+
+[[event.fields]]
+name = "pending_signer"
+type = "Address"
+
+[[event.fields]]
+name = "eta_ledger"
+type = "u32"
+
+[[event.fields]]
+name = "ledger"
+type = "u32"
+
+# ─────────────────────────────────────────────────────────────────────────────
+
+[[event]]
+struct_name = "EventRelaySignerChangeCancelled"
+topic       = "rs_canc"
+emitter_fn  = "relay_signer_change_cancelled"
+
+[[event.fields]]
+name = "admin"
+type = "Address"
+
+[[event.fields]]
+name = "ledger"
+type = "u32"
+
+# ─────────────────────────────────────────────────────────────────────────────
+
+[[event]]
+struct_name = "EventUpgradeProposed"
+topic       = "up_prop"
+emitter_fn  = "upgrade_proposed"
+
+[[event.fields]]
+name = "admin"
+type = "Address"
+
+[[event.fields]]
+name = "wasm_hash"
+type = "BytesN<32>"
+
+[[event.fields]]
+name = "schema_version"
+type = "u32"
+
+[[event.fields]]
+name = "eta_ledger"
+type = "u32"
+
+[[event.fields]]
+name = "ledger"
+type = "u32"
+
+# ─────────────────────────────────────────────────────────────────────────────
+
+[[event]]
+struct_name = "EventUpgradeCancelled"
+topic       = "up_can"
+emitter_fn  = "upgrade_cancelled"
+
+[[event.fields]]
+name = "admin"
+type = "Address"
+
+[[event.fields]]
+name = "wasm_hash"
+type = "BytesN<32>"
+
+[[event.fields]]
+name = "ledger"
+type = "u32"
+
+# ─────────────────────────────────────────────────────────────────────────────
+
+[[event]]
+struct_name = "EventUpgradeFinalized"
+topic       = "up_fin"
+emitter_fn  = "upgrade_finalized"
+
+[[event.fields]]
+name = "admin"
+type = "Address"
+
+[[event.fields]]
+name = "wasm_hash"
+type = "BytesN<32>"
+
+[[event.fields]]
+name = "schema_version"
+type = "u32"
+
+[[event.fields]]
+name = "ledger"
+type = "u32"
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Upgrade rollback (issue #627). The issue text calls the emitter
+# `emit_upgrade_rollback`; in this repository the free helper is
+# `emit_upgrade_rolled_back` and the trait method is `upgrade_rolled_back`
+# (see EVENTS.md §2 note). Payload fields must stay in this exact order.
+
+[[event]]
+struct_name = "EventUpgradeRolledBack"
+topic       = "rollback"
+emitter_fn  = "upgrade_rolled_back"
+
+[[event.fields]]
+name = "admin"
+type = "Address"
+
+[[event.fields]]
+name = "restored_wasm_hash"
+type = "BytesN<32>"
+
+[[event.fields]]
+name = "schema_version"
+type = "u32"
+
+[[event.fields]]
+name = "ledger"
+type = "u32"
+
+# ─────────────────────────────────────────────────────────────────────────────
+
+[[event]]
+struct_name = "EventMigrationExecuted"
+topic       = "migrate"
+emitter_fn  = "migration_executed"
+
+[[event.fields]]
+name = "migration_id"
+type = "u32"
+
+[[event.fields]]
+name = "caller"
+type = "Address"
+
+[[event.fields]]
+name = "ledger"
+type = "u32"
+
+# ─────────────────────────────────────────────────────────────────────────────
+
+[[event]]
+struct_name = "EventUpgradeSelfCheckPassed"
+topic       = "chk_pass"
+emitter_fn  = "upgrade_self_check_passed"
+
+[[event.fields]]
+name = "schema_version"
+type = "u32"
+
+[[event.fields]]
+name = "ledger"
+type = "u32"
+
+# ─────────────────────────────────────────────────────────────────────────────
+
+[[event]]
+struct_name = "EventUpgradeSelfCheckFailed"
+topic       = "chk_fail"
+emitter_fn  = "upgrade_self_check_failed"
+
+[[event.fields]]
+name = "schema_version"
+type = "u32"
+
+[[event.fields]]
+name = "ledger"
+type = "u32"
+
+# ─────────────────────────────────────────────────────────────────────────────
+
+[[event]]
+struct_name = "EventDisputeRaised"
+topic       = "dispute"
+emitter_fn  = "dispute_raised"
+
+[[event.fields]]
+name = "tx_id"
+type = "String"
+
+[[event.fields]]
+name = "reason"
+type = "String"
+
+[[event.fields]]
+name = "caller"
+type = "Address"
+
+[[event.fields]]
+name = "ledger"
+type = "u32"
+
+# ─────────────────────────────────────────────────────────────────────────────
+
+[[event]]
+struct_name = "EventDisputeResolved"
+topic       = "dsprslvd"
+emitter_fn  = "dispute_resolved"
+
+[[event.fields]]
+name = "tx_id"
+type = "String"
+
+[[event.fields]]
+name = "upheld"
+type = "bool"
+
+[[event.fields]]
+name = "caller"
+type = "Address"
+
+[[event.fields]]
+name = "ledger"
+type = "u32"
+
+# ─────────────────────────────────────────────────────────────────────────────
+
+[[event]]
+struct_name = "EventTransactionMerged"
+topic       = "merged"
+emitter_fn  = "transaction_merged"
+
+[[event.fields]]
+name = "primary"
+type = "String"
+
+[[event.fields]]
+name = "duplicate"
+type = "String"
+
+[[event.fields]]
+name = "reason"
+type = "String"
+
+[[event.fields]]
+name = "caller"
+type = "Address"
+
+[[event.fields]]
+name = "ledger"
+type = "u32"
+
+# ─────────────────────────────────────────────────────────────────────────────
+
+[[event]]
+struct_name = "EventTransactionRetried"
+topic       = "retry"
+emitter_fn  = "transaction_retried"
+
+[[event.fields]]
+name = "tx_id"
+type = "String"
+
+[[event.fields]]
+name = "retry_count"
+type = "u32"
+
+[[event.fields]]
+name = "caller"
+type = "Address"
+
+[[event.fields]]
+name = "ledger"
+type = "u32"
+
+# ─────────────────────────────────────────────────────────────────────────────
+
+[[event]]
+struct_name = "EventTransactionPartialSettled"
+topic       = "partial"
+emitter_fn  = "transaction_partially_settled"
+
+[[event.fields]]
+name = "tx_id"
+type = "String"
+
+[[event.fields]]
+name = "settled_amount"
+type = "i128"
+
+[[event.fields]]
+name = "ledger"
+type = "u32"
+
+# ─────────────────────────────────────────────────────────────────────────────
+
+[[event]]
+struct_name = "EventForwardingIntent"
+topic       = "fwd"
+emitter_fn  = "forwarding_intent"
+
+[[event.fields]]
+name = "tx_id"
+type = "String"
+
+[[event.fields]]
+name = "route"
+type = "u64"
+
+[[event.fields]]
+name = "caller"
+type = "Address"
+
+[[event.fields]]
+name = "ledger"
+type = "u32"
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Wave 2 economics emitters. These topics have committed snapshot fixtures but
+# are deliberately still uncatalogued rows in EVENTS.md §2 (see the snapshot
+# suite's UNCATALOGUED_TOPICS); they are recorded here because the manifest is
+# the canonical inventory of every event the contract emits.
+
+[[event]]
+struct_name = "EventParamSet"
+topic       = "param"
+emitter_fn  = "param_set"
+
+[[event.fields]]
+name = "admin"
+type = "Address"
+
+[[event.fields]]
+name = "name"
+type = "String"
+
+[[event.fields]]
+name = "value"
+type = "i128"
+
+[[event.fields]]
+name = "ledger"
+type = "u32"
+
+# ─────────────────────────────────────────────────────────────────────────────
+
+[[event]]
+struct_name = "EventCollateralBonded"
+topic       = "bonded"
+emitter_fn  = "collateral_bonded"
+
+[[event.fields]]
+name = "signer"
+type = "Address"
+
+[[event.fields]]
+name = "amount"
+type = "i128"
+
+[[event.fields]]
+name = "total"
+type = "i128"
+
+[[event.fields]]
+name = "ledger"
+type = "u32"
+
+# ─────────────────────────────────────────────────────────────────────────────
+
+[[event]]
+struct_name = "EventCollateralUnbondRequested"
+topic       = "unbondrq"
+emitter_fn  = "collateral_unbond_requested"
+
+[[event.fields]]
+name = "signer"
+type = "Address"
+
+[[event.fields]]
+name = "amount"
+type = "i128"
+
+[[event.fields]]
+name = "claimable_at_ledger"
 struct_name = "EventBatchRejected"
 topic       = "breject"
 emitter_fn  = "batch_rejected"
@@ -344,6 +811,110 @@ type = "String"
 [[event.fields]]
 name = "error_code"
 type = "u32"
+
+[[event.fields]]
+name = "ledger"
+type = "u32"
+
+# ─────────────────────────────────────────────────────────────────────────────
+
+[[event]]
+struct_name = "EventUnbondClaimed"
+topic       = "unbondcl"
+emitter_fn  = "unbond_claimed"
+
+[[event.fields]]
+name = "signer"
+type = "Address"
+
+[[event.fields]]
+name = "amount"
+type = "i128"
+
+[[event.fields]]
+name = "ledger"
+type = "u32"
+
+# ─────────────────────────────────────────────────────────────────────────────
+
+[[event]]
+struct_name = "EventSignerSlashed"
+topic       = "slashed"
+emitter_fn  = "signer_slashed"
+
+[[event.fields]]
+name = "signer"
+type = "Address"
+
+[[event.fields]]
+name = "caller"
+type = "Address"
+
+[[event.fields]]
+name = "evidence_tx_id"
+type = "String"
+
+[[event.fields]]
+name = "slashed_amount"
+type = "i128"
+
+[[event.fields]]
+name = "remaining_bond"
+type = "i128"
+
+[[event.fields]]
+name = "ledger"
+type = "u32"
+
+# ─────────────────────────────────────────────────────────────────────────────
+
+[[event]]
+struct_name = "EventAnchorTierSet"
+topic       = "tierset"
+emitter_fn  = "anchor_tier_set"
+
+[[event.fields]]
+name = "admin"
+type = "Address"
+
+[[event.fields]]
+name = "anchor"
+type = "Address"
+
+[[event.fields]]
+name = "rebate_bps"
+type = "u32"
+
+[[event.fields]]
+name = "label"
+type = "String"
+
+[[event.fields]]
+name = "ledger"
+type = "u32"
+
+# ─────────────────────────────────────────────────────────────────────────────
+
+[[event]]
+struct_name = "EventFeeRebateComputed"
+topic       = "rebate"
+emitter_fn  = "fee_rebate_computed"
+
+[[event.fields]]
+name = "anchor"
+type = "Address"
+
+[[event.fields]]
+name = "base_fee"
+type = "i128"
+
+[[event.fields]]
+name = "rebate_bps"
+type = "u32"
+
+[[event.fields]]
+name = "effective_fee"
+type = "i128"
 
 [[event.fields]]
 name = "ledger"

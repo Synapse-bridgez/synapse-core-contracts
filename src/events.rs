@@ -17,3 +17,5 @@ pub fn emit_tag_limit_exceeded(env: &Env, supplied: u32, limit: u32) {
     data.push_back(limit);
     env.events().publish(topics, data);
 }
+
+impl<T: EventEmitter + ?Sized> ContractEventEmitter for T {}

@@ -8,9 +8,9 @@
 //! - [`require_pending_admin`] — the two-step admin transfer's pending admin.
 //! - [`require_guardian`] — the emergency guardian (ADR-0004).
 //!
-//! The helpers take already-loaded [`Address`] values so they carry no
-//! storage-tier assumptions; callers read the stored identities via
-//! `storage.rs` and pass them in. Ordering is preserved: the caller is
+//! The helpers take already-loaded [`soroban_sdk::Address`] values so they
+//! carry no storage-tier assumptions; callers read the stored identities via
+//! `src/storage.rs` and pass them in. Ordering is preserved: the caller is
 //! authenticated first (`require_auth()`), then compared against the stored
 //! identity, so an unauthenticated caller fails with the guard's own distinct
 //! error code — callers can tell exactly which guard failed.
