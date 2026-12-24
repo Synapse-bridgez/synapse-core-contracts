@@ -260,3 +260,28 @@ category**, and the disambiguating detail is carried by the emitted event
 `scripts/check_error_budget.sh` counts the variants in the `ContractError`
 enum and exits non-zero if the count exceeds 50. It is wired into
 `make check` so a future PR cannot silently regress past the cap.
+
+---
+
+## 7. Architecture Decision Record index
+
+Formal decisions beyond the narrative above live in [`docs/adr/`](./docs/adr/).
+Each entry below links to the file, gives the one-line title, and notes status.
+The authoritative index with dates and status is [`docs/adr/README.md`](./docs/adr/README.md);
+this table is the cross-reference from this document.
+
+| # | File | Title | Status |
+|---|------|-------|--------|
+| 0001 | [0001-relay-signer-trust-model.md](./docs/adr/0001-relay-signer-trust-model.md) | Relay-signer trust model | Accepted |
+| 0002 | [0002-two-step-admin-transfer.md](./docs/adr/0002-two-step-admin-transfer.md) | Two-step admin transfer with self-nomination guard | Accepted |
+| 0003 | [0003-upgrade-schema-version-guard.md](./docs/adr/0003-upgrade-schema-version-guard.md) | Upgrade schema-version guard | Accepted |
+| 0004 ⚠️ | [0004-timelocked-upgrade.md](./docs/adr/0004-timelocked-upgrade.md) | Timelocked upgrade propose / finalize / cancel | Accepted |
+| 0004 ⚠️ | [0004-relay-signer-set.md](./docs/adr/0004-relay-signer-set.md) | N-of-M relay signer set | Accepted |
+| 0004 ⚠️ | [0004-guardian-emergency-admin-revocation.md](./docs/adr/0004-guardian-emergency-admin-revocation.md) | Guardian-quorum emergency admin revocation | Proposed |
+| 0005 | [0005-upgrade-and-migrate.md](./docs/adr/0005-upgrade-and-migrate.md) | Bounded upgrade_and_migrate + migration registry | Accepted |
+| 0006 | [0006-schema-compat-range.md](./docs/adr/0006-schema-compat-range.md) | Schema-version compatibility ranges (amends 0003) | Accepted |
+| 0008 | [0008-fee-accrual-and-treasury-withdrawal.md](./docs/adr/0008-fee-accrual-and-treasury-withdrawal.md) | Fee accrual and two-party treasury withdrawal | Proposed |
+
+> **⚠️ Duplicate-number collision:** Three files share the prefix `0004`.
+> This is a known inconsistency in the ADR log. Renumbering is tracked in
+> issue #459. No ADR with number `0007` exists; `0008` follows `0006` by design.

@@ -71,21 +71,68 @@ cover.
 ### `batch_processed` (emitted by `emit_batch_processed` in `final_events.rs`)
 
 `emit_batch_processed` publishes the batch summary with the following topics
-and payload fields, in this exact order:
+and payload tuple fields, in this exact order (see
+[`final_events.rs`](../final_events.rs)):
 
 ```text
-topics: [ Symbol("synapse"), Symbol("batch_processed") ]
-data:   BatchProcessed {
-    batch_id: u64,
-    processed_count: u32,
-    failed_count: u32,
-    total_amount: i128,
+topics: [ Symbol("batch"), Symbol("process") ]
+data:   (batch_id: u32, total_count: u32, tx_ids: Vec<Symbol>)
+```
+
+> **Note:** the topics for `batch_processed` are `("batch", "process")`, not
+> `("synapse", "batch_processed")`. Filter on `topics[0] == "batch"` and
+> `topics[1] == "process"` to match this event. `batch_id` is a `u32` (not
+> `u64`); `total_count` is the number of items in the batch; `tx_ids` is a
+> `Vec<Symbol>` of the processed transaction identifiers.
+
+Decode by reading the tuple fields positionally in the order above. This is
+the authoritative shape drawn directly from `final_events.rs`; any older
+description that lists different fields (`processed_count`, `failed_count`,
+`total_amount`) or a different field order is stale.
+
+### Registering callbacks (`register_callback` and `batch_register_callback`)
+
+The two entry points for callback ingestion have the following signatures as
+implemented in [`src/lib.rs`](../src/lib.rs):
+
+```rust
+// Single registration — relay signer only.
+// Returns the transaction ID on success (or the existing ID if the
+// idempotency key was already seen within its TTL).
+pub fn register_callback(env: Env, payload: CallbackPayload) -> Result<String, ContractError>
+
+// Batch registration — relay signer only (passed as `caller`).
+// All items are validated before any write; a failure rejects the whole batch.
+// Returns the number of items written on success.
+pub fn batch_register_callback(
+    env: Env,
+    payloads: Vec<CallbackPayload>,
+    caller: Address,
+) -> Result<u32, ContractError>
+```
+
+`CallbackPayload` fields (from `src/types.rs`):
+
+```rust
+pub struct CallbackPayload {
+    pub transaction_id: String,
+    pub stellar_account: String,
+    pub amount: i128,
+    pub asset_code: String,
+    pub asset_issuer: String,
+    pub idempotency_key: String,
+    pub anchor_transaction_id: String,
+    pub callback_type: CallbackType,  // Deposit = 0, Withdrawal = 1
+    pub callback_status: String,
 }
 ```
 
-Decode `topics[1] == "batch_processed"` and read the payload fields by name in
-the order above. This is the authoritative shape; any older description that
-lists different fields or a different field order is stale.
+> **`MAX_TAGS_PER_TRANSACTION`** — after a transaction is registered, up to
+> `MAX_TAGS_PER_TRANSACTION` (currently **10**) tags may be attached via
+> `add_transaction_tag`. Supplying a tag when this limit is already reached
+> causes the call to return `ContractError::TagLimitExceeded` and emits a
+> `taglimit` event carrying the supplied count and the limit. See
+> `src/types.rs` for the constant definition.
 
 ## 2. Reference decoder (Rust)
 
