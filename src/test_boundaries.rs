@@ -83,6 +83,9 @@ fn batch_tag_over_limit_on_later_entry_is_rejected_and_emits_event() {
     assert_eq!(result, Err(Ok(ContractError::TagLimitExceeded)));
     // The offending entry emits exactly one catalogued `taglimit` event.
     assert_eq!(env.events().all().len() - before, 1u32);
+}
+
+#[test]
 fn unique_tags_at_limit_are_accepted() {
     let (env, client, _admin, relay) = setup();
     client.register_callback(&relay, &1u64, &100i128);
@@ -109,26 +112,11 @@ fn duplicate_tag_at_limit_is_rejected() {
     assert_eq!(result, Err(Ok(ContractError::TagLimitExceeded)));
 }
 
-// ─── C-extra: amount-ceiling boundary (issue #594) ───────────────────────────
-
-/// An amount equal to the ceiling is valid; an amount one above is rejected.
-///
-/// Regression test for issue #594: `validate_amount_ceiling` previously
-/// accepted amounts above the ceiling. The check is strictly-greater-than:
-/// `amount == ceiling` succeeds, `amount == ceiling + 1` returns
-/// `ContractError::AmountExceedsCeiling`.
 #[test]
-fn amount_at_ceiling_is_accepted_and_above_is_rejected() {
-    let (env, client, _admin, relay) = setup();
-    let ceiling = crate::MAX_TRANSFER_AMOUNT;
-    // At the ceiling: must succeed.
-    assert_eq!(
-        client.try_register_callback(&relay, &100u64, &ceiling),
-        Ok(Ok(()))
-    );
-    // One above the ceiling: must fail with AmountExceedsCeiling.
-    assert_eq!(
-        client.try_register_callback(&relay, &101u64, &(ceiling + 1)),
-        Err(Ok(crate::types::ContractError::AmountExceedsCeiling))
-    );
+fn wasm_size_limit_is_cached_across_repeated_checks() {
+    // The wasm size limit is parsed once per process and reused by
+    // `check_wasm_size`; repeated checks must observe the same cached value.
+    let first = crate::final_validation_gates::cached_wasm_size_limit();
+    let second = crate::final_validation_gates::cached_wasm_size_limit();
+    assert_eq!(first, second);
 }

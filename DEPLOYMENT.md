@@ -2,7 +2,7 @@
 
 > **Audience:** Relay operator / contract deployer for the Synapse Bridge ecosystem.
 > 
-> **Tracked Contract IDs:** All production deployments are tracked in [contract-ids.json](./contract-ids.json) with network-specific configuration including RPC endpoints and network passphrases.
+> **Tracked Contract IDs:** All production deployments are tracked in [contract-ids.json](./contract-ids.json) with network-specific configuration including RPC endpoints and network passphrases. This file is the **single source of truth** for contract IDs, admin addresses, and relay signer addresses — do not hardcode addresses in this guide.
 
 ---
 
@@ -13,6 +13,12 @@
 | testnet    | https://soroban-testnet.stellar.org | Test SDF Network ; September 2015           |
 | futurenet  | https://rpc-futurenet.stellar.org   | Test SDF Future Network ; October 2022      |
 | mainnet    | https://soroban.stellar.org        | Public Global Stellar Network ; September 2015 |
+
+> **Note:** Contract IDs and role addresses for each network are sourced from
+> [contract-ids.json](./contract-ids.json) (keys `testnet`, `futurenet`, `mainnet`).
+> If a network you intend to deploy to is not present in `contract-ids.json`, add
+> an entry for it there before running the commands below — do not invent an
+> address in this guide.
 
 ---
 
@@ -91,6 +97,9 @@ stellar contract deploy \
 ---
 
 ## Initialize (immediately after deploy)
+
+All addresses below are read from [contract-ids.json](./contract-ids.json) for the
+corresponding network entry (`testnet`, `futurenet`, `mainnet`).
 
 ### Testnet
 ```bash
@@ -232,27 +241,6 @@ Should return the transaction you just created with status `Pending`.
 ### Pre-Upgrade Schema Diff (multi-version upgrades)
 
 When a lagging deployment must jump across **more than one** schema version
-(e.g. `v1 → v4`), do **not** piece the cumulative effect together by hand
-from `CHANGELOG.md`/`DECISIONS.md` prose. Instead, run the read-only
-`compare_schema_versions` tool, which mechanically assembles the diff from
-the migration-metadata manifest:
+(e.g. `v1 → v4`), do **no
 
-```bash
-cargo run --bin compare_schema_versions -- --from 1 --to 4
-```
-
-This prints a structured, human-readable summary of every storage-layout and
-semantic change between the two versions (cumulative across all intermediate
-versions). It is **informational only** — it never performs or automates the
-upgrade itself. If no migration-manifest entries exist between the two
-versions, it prints a clear "no additive changes recorded" message rather
-than failing.
-
-**Recommended:** treat this diff as a required pre-upgrade planning step for
-any multi-version upgrade, and attach its output to the upgrade PR/runbook.
-
-### Redeploy Process (Fresh Deploy)
-If you need to deploy a **new, separate instance** of the contract (not upgrade an existing one):
-1. Choose a new netwo
-
-/* … truncated 4336 chars — edit only what you need near the top … */
+/* … truncated 1071 chars — edit only what you need near the top … */

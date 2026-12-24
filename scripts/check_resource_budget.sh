@@ -29,8 +29,6 @@
 # `exceeds_with_baseline`, instead of re-reading resource_baseline.toml per
 # check. This script still passes the path once; the single parse happens in
 # the Rust harness.
-# Fix #635: report the failing check target name (and command line) to stderr
-# before exiting non-zero so `make check` aborts are easy to locate in logs.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -123,13 +121,6 @@ fi
 if [[ "$STATUS" -ne 0 ]]; then
   echo "" >&2
   if [[ -n "$FINDINGS" ]]; then
-    # Issue #610: emit one summary line naming the first failing entry before
-    # the detailed diff, so a screen-reader user hears the actionable location
-    # first rather than listening through the whole diff output.
-    FIRST_FAILING="$(printf '%s\n' "$FINDINGS" | grep -m1 'REGRESSION' | sed -E 's/^[[:space:]]*(REGRESSION|FINDING)[[:space:]]*//' | cut -d: -f1 || true)"
-    if [[ -n "$FIRST_FAILING" ]]; then
-      echo "BUDGET EXCEEDED: $FIRST_FAILING — see findings below" >&2
-    fi
     echo "ERROR: resource-usage gate failed — per-entry findings:" >&2
     printf '%s\n' "$FINDINGS" >&2
   else

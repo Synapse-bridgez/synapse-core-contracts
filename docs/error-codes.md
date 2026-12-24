@@ -54,8 +54,6 @@ The four issues this contract implements map onto the codes above:
   `NotPendingAdmin` ("wrong caller for the pending transfer") in
   `require_pending_admin`.
 
-- **#622** — `UnknownSchemaChangeDirection` is returned by `SchemaChangeDirection::parse` when the manifest supplies a direction string that is not `"added"` or `"removed"`. Previously the code had no typed error for this case; callers can now branch on this specific variant.
-
 ## Error-code budget
 
 Soroban caps a `#[contracterror]` enum at 50 variants. This contract stays well
@@ -67,4 +65,3 @@ added to this table in the same change.
 | 1 | `NoSignersRegistered` | `quorum_met` was called but no relay signers have been registered in the signer set. |
 | 2 | `ThresholdNotSet` | `quorum_met` was called but the relay threshold has not been configured. |
 | 3 | `InsufficientSigners` | The relay signer set did not reach the required threshold. The error includes the count of valid signers and the required threshold. |
-| 30 | `UnknownSchemaChangeDirection` | `Validation` | no | no | The manifest supplied a direction string that is not `"added"` or `"removed"`. Returned by `SchemaChangeDirection::parse` (issue #622). |

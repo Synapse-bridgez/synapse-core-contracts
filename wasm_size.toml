@@ -10,10 +10,6 @@
 #                  mainnet and testnet config (ConfigSettingID 0) on
 #                  2026-09-29. Informational; re-check when a protocol
 #                  upgrade changes network settings (COST_MODEL.md §13).
-#
-# The wasm size budget is documented in COST_MODEL.md; the limits below are
-# the single source of truth and may change here. `make check` enforces them
-# via scripts/check_wasm_size.sh.
 
 baseline_bytes = 53432
 max_growth_pct = 5

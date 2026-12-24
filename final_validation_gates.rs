@@ -69,6 +69,31 @@ use soroban_sdk::symbol_short;
 // Issue #380: WASM size gate checks artifact exists
 // ============================================================================
 
+/// Cached parsed WASM size limit (Issue #573).
+///
+/// The limit file is read and parsed at most once per process; the cached
+/// value is never persisted across runs, so a fresh process always reflects
+/// the current contents of `wasm_size.toml`.
+static WASM_SIZE_LIMIT: std::sync::OnceLock<Result<u64, String>> = std::sync::OnceLock::new();
+
+fn load_wasm_size_limit(limit_path: &str) -> Result<u64, String> {
+    use std::fs;
+
+    let limit_str = fs::read_to_string(limit_path)
+        .map_err(|e| format!("Failed to read limit: {}", e))?;
+
+    limit_str
+        .trim()
+        .parse()
+        .map_err(|e| format!("Invalid limit: {}", e))
+}
+
+fn wasm_size_limit(limit_path: &str) -> Result<u64, String> {
+    WASM_SIZE_LIMIT
+        .get_or_init(|| load_wasm_size_limit(limit_path))
+        .clone()
+}
+
 pub fn check_wasm_size(wasm_path: &str, limit_path: &str) -> Result<(), String> {
     use std::fs;
     use std::path::Path;
@@ -84,12 +109,8 @@ pub fn check_wasm_size(wasm_path: &str, limit_path: &str) -> Result<(), String> 
 
     let size = metadata.len();
 
-    // Parse limit
-    let limit_str = fs::read_to_string(limit_path)
-        .map_err(|e| format!("Failed to read limit: {}", e))?;
-
-    let limit: u64 = limit_str.trim().parse()
-        .map_err(|e| format!("Invalid limit: {}", e))?;
+    // Parse limit (cached across checks, Issue #573)
+    let limit = wasm_size_limit(limit_path)?;
 
     if size > limit {
         return Err(format!("WASM size {} exceeds limit {}", size, limit));

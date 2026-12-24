@@ -187,68 +187,140 @@ When the subscriber restarts or reconnects after any interruption:
 
 2. Call getEvents:
    - If last_cursor is set: use pagination.cursor = last_cursor
-   - Otherwise: use startLedger = last_checkpoint_ledger
+     (startLedger must be omitted when cursor is used)
+   - Else: use startLedger = last_checkpoint_ledger
+     (start from the last fully processed ledger to avoid any edge-case
+     boundary misses)
 
-3. If the RPC node returns an error indicating startLedger is older than the
-   retention window, follow the out-of-band recovery procedure (§3, Risk 3).
+3. Check the response for an error:
+   - If error code indicates startLedger < oldestLedger → see §4.3.
+   - Otherwise, process events as in the normal loop above.
 
-4. Resume the normal polling loop from §4.1.
+4. After backfilling the gap (response.events is empty or cursor reaches
+   latestLedger), resume the normal polling loop.
 ```
+
+**Important:** The cursor (`event.id`) persisted after step 3c of the normal
+loop IS the reconnect recovery point. Losing the cursor means re-scanning from
+`last_checkpoint_ledger` instead, which requires processing potentially
+duplicate events — handled correctly by the deduplication step in §4.4.
 
 ### 4.3 RPC retention window expiry
 
-See §3, Risk 3. Subscribers must detect retention-window errors and have a
-documented recovery path before going to production.
+If the subscriber has been offline long enough that `startLedger < oldestLedger`:
+
+1. **Alert immediately.** This is an operator-action-required condition, not a
+   recoverable software path.
+2. Fetch the missing ledger range from a historical archive:
+   - [Hubble](https://developers.stellar.org/docs/data/analytics/hubble) (SDF
+     BigQuery dataset)
+   - A full-history Stellar Core node or third-party indexer that retains
+     history beyond the RPC window (e.g., [Mercury](https://mercurydata.app),
+     [Sierpe](https://sierpe-web.vercel.app/), or other
+     [indexer providers](https://developers.stellar.org/docs/data/indexers))
+3. Replay the events from the archive into the subscriber's processing pipeline,
+   using the same deduplication logic as §4.4 to avoid double-processing events
+   the subscriber already handled before going offline.
+4. Resume from `oldestLedger` via the normal RPC polling loop.
+
+**Operational requirement:** Every subscriber team MUST have a documented and
+tested procedure for this recovery path before going to production. A
+subscriber that cannot recover from a 7-day outage is not production-ready.
 
 ### 4.4 Deduplication
 
-Events may be delivered more than once across reconnects or overlapping
-polling windows. Deduplicate by `event.id` before dispatching to handlers.
+Stellar RPC documentation explicitly recommends deduplicating events by the
+`event.id` field:
+
+> *"If making multiple requests, clients should deduplicate any events received,
+> based on the event's unique id field. This prevents double-processing in the
+> case of duplicate events being received."*
+> — [Stellar Docs: getEvents](https://developers.stellar.org/docs/data/apis/rpc/api-reference/methods/getEvents)
+
+Each `event.id` is a [TOID](https://github.com/stellar/stellar-protocol/blob/master/ecosystem/sep-0035.md#specification)-based
+identifier: a 19-character monotonically increasing global sequence number
+plus a 10-character zero-padded event index, separated by a hyphen
+(e.g., `0016010972359577600-0000000001`). TOIDs are globally unique and
+ordered by `(ledger_sequence, transaction_index, operation_index, event_index)`.
+
+**Subscriber requirement:**
+
+- Maintain a set of recently seen event IDs (or rely on an idempotency check
+  against the downstream action triggered by the event).
+- Before processing any event, check: "have I already acted on
+  `event.id = X`?". If yes, skip.
+- This check must survive process restarts (i.e., persist seen IDs to durable
+  storage, or use idempotent downstream writes that produce the same outcome
+  if applied twice).
 
 ---
 
 ## 5. Relationship to Contract Idempotency Guarantees
 
-### Batch-level emission ordering
+`synapse-core-contract` provides its own idempotency layer at the registration
+level (see `THREAT_MODEL.md §4.2` and `THREAT_MODEL.md R-04`). This is a
+separate concern from subscriber-level deduplication:
 
-`process_batch` performs all per-transaction work first. Only after every
-transaction in the batch has been processed does the contract call
-`emit_batch_processed`, which emits a **single batch-level event** carrying
-the batch outcome. Events are therefore **not** emitted one per transaction;
-the batch event is the authoritative signal that the batch has completed.
+| Layer | What it protects | Mechanism |
+|---|---|---|
+| **Contract** (`register_callback`) | Prevents duplicate on-chain writes for the same deposit | `idempotency_key` in temporary storage (~24 h TTL) + persistent `transaction_id` uniqueness guard (no expiry) |
+| **Subscriber** (this document) | Prevents double-processing of an event that was already consumed | `event.id` deduplication in subscriber state |
 
-**What a consumer can rely on:**
+These two layers are complementary. A subscriber that receives the same `done`
+event twice (e.g., because of a cursor boundary overlap during reconnect) must
+not initiate a second Phase 2 swap. The subscriber's own deduplication — not
+the contract's idempotency — is the relevant guard at that point.
 
-- The batch event is emitted **only after every transaction in the batch has
-  been processed**.
-- The batch event **carries the batch outcome** (the result of processing the
-  whole batch), not a per-transaction result.
-- Per-transaction work happens before the batch event; consumers should treat
-  the batch event as the completion marker for the batch.
+**Note (not yet implemented):** A named `EventTransactionCompleted` struct is
+not present in the current contract code. The equivalent guarantee currently
+applies to the `done` event emitted by `emit_status_then_done` in
+`src/events.rs`: it is emitted at most once per `tx_id` by construction (the
+state machine only allows `Processing → Completed` once). A typed
+`EventTransactionCompleted` wrapper is tracked as a future improvement.
 
-### Idempotency
-
-Contract operations are idempotent with respect to their inputs. Subscribers
-should still deduplicate by `event.id` (§4.4) and persist cursors durably
-before acknowledging events as processed.
+However, the subscriber may receive the same event more than once from RPC due
+to overlapping query ranges during reconnects. Both sides of the guarantee must
+hold.
 
 ---
 
 ## 6. Operational Checklist
 
-- [ ] Poll at most once per ledger; alert if `latestLedger` stalls > 30 s.
-- [ ] Persist cursor (`event.id`) and checkpoint ledger durably.
-- [ ] Deduplicate by `event.id` before dispatch.
-- [ ] Handle retention-window errors with a documented out-of-band recovery path.
-- [ ] Treat the batch event as the completion marker: it is emitted only after
-      every transaction in the batch has been processed and carries the batch
-      outcome.
+Before deploying any event subscriber to production against mainnet, verify:
+
+- [ ] Cursor persistence: the last processed `event.id` is written to durable
+      storage (database, Redis with AOF, etc.) before the event's side-effects
+      are committed — not after.
+- [ ] RPC staleness detection: the subscriber monitors `latestLedger` progress
+      and alerts if the RPC node appears to have stalled (no ledger advance in
+      > 30 s).
+- [ ] Fallback RPC endpoint: a secondary RPC provider is configured and the
+      subscriber can switch to it automatically or with a single operator action.
+- [ ] Gap recovery procedure: a runbook exists and has been tested for the
+      "subscriber offline > 7 days" scenario (§4.3).
+- [ ] Deduplication: event.id deduplication is implemented, tested with an
+      intentional duplicate replay, and its state persists across restarts.
+- [ ] Topic filter: subscriber filters on both `synapse` (topic[0]) and the
+      specific event name (topic[1]) as specified in `EVENTS.md §1` — not on
+      payload shape alone.
+- [ ] `latestLedger` consistency check: after reconnect, the subscriber
+      verifies that `latestLedger` in the first response is ≥ the ledger of
+      the last processed event. If it is less, the RPC node is behind; do not
+      use it as the resumption source until it catches up.
+- [ ] No artificial confirmation delay: do not introduce wait-for-N-ledgers
+      logic as if Stellar had probabilistic finality. It does not. Artificial
+      delays add latency without adding safety.
 
 ---
 
 ## 7. References
 
-- [Stellar Consensus Protocol (SCP)](https://developers.stellar.org/docs/learn/fundamentals/stellar-consensus-protocol)
-- [Stellar Network Dashboard](https://dashboard.stellar.org/)
-- [Hubble](https://developers.stellar.org/docs/data/analytics/hubble)
-- [`EVENTS.md`](../EVENTS.md) — event catalogue and semver policy
+- Stellar Consensus Protocol: <https://developers.stellar.org/docs/learn/fundamentals/stellar-consensus-protocol>
+- Stellar RPC `getEvents` method: <https://developers.stellar.org/docs/data/apis/rpc/api-reference/methods/getEvents>
+- Stellar RPC event ingestion guide: <https://developers.stellar.org/docs/build/guides/events/ingest>
+- Stellar Dashboard (live network metrics): <https://dashboard.stellar.org/>
+- Hubble (historical archive): <https://developers.stellar.org/docs/data/analytics/hubble>
+- SEP-0035 TOID specification: <https://github.com/stellar/stellar-protocol/blob/master/ecosystem/sep-0035.md>
+- synapse-core-contract event catalogue: [`EVENTS.md`](../EVENTS.md)
+- Contract threat model (event security §7, idempotency §4.2, R-04): [`THREAT_MODEL.md`](../THREAT_MODEL.md)
+- Contract upgrade/admin trust model: [`DECISIONS.md`](../DECISIONS.md)

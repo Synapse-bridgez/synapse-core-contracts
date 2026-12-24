@@ -221,8 +221,5 @@ the Redis-based deduplication in the off-chain service. D
 <!-- handsoff-issue-546 -->
 - #546: COST_MODEL.md numbers no longer match resource_baseline.toml
 
-<!-- handsoff-issue-629 -->
-- #629: CHANGELOG.md has no entry for the guardian revocation feature
-
-<!-- handsoff-issue-580 -->
-- #580: initialize accepts a zero admin address without complaint
+<!-- handsoff-issue-585 -->
+- #585: docs/adr/README.md index is missing the newer ADRs

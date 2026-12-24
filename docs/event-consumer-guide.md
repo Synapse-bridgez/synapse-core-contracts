@@ -87,13 +87,6 @@ Decode `topics[1] == "batch_processed"` and read the payload fields by name in
 the order above. This is the authoritative shape; any older description that
 lists different fields or a different field order is stale.
 
-`batch_processed` is a **batch-level** event, not a per-transaction one. It is
-emitted once, after `process_batch` has finished processing every transaction in
-the batch, and its payload carries the batch outcome (`processed_count`,
-`failed_count`, `total_amount`). Consumers must not treat it as a signal that
-any individual transaction has been finalized; per-transaction finality is
-described in [`docs/event-finality.md`](./event-finality.md).
-
 ## 2. Reference decoder (Rust)
 
 The module below is a standalone reference, written against the structs in
@@ -192,10 +185,11 @@ For this guide, a cheap extra guard is:
 # Fail if events.rs changed but the consumer guide did not.
 if git diff --name-only "$BASE"...HEAD | grep -q '^src/events.rs$' \
    && ! git diff --name-only "$BASE"...HEAD | grep -q '^docs/event-consumer-guide.md$'; then
-  echo "src/events.rs changed; update docs/event-consumer-guide.md"
+  echo "src/events.rs changed; update docs/event-consumer-guide.md" >&2
   exit 1
 fi
 ```
+
 At minimum, document this as a manual verification step in the PR checklist.
 
 ## 3. Porting to TypeScript (for `synapse-web`)
@@ -243,11 +237,3 @@ the events vector's order, not merely presence.
 
 | Entry point | Events emitted | Guaranteed order |
 | --- | --- | --- |
-
-## Keyboard navigation and accessibility notes
-
-When reading this guide with a keyboard or screen reader:
-
-- **Headings:** Jump between sections using heading navigation (for example `H` in NVDA/JAWS browse mode or `VO+Command+H` in VoiceOver).
-- **Tables:** Move across cells with your screen reader's table navigation shortcuts (`Ctrl+Alt+Arrow` keys in NVDA/JAWS or `VO+Arrow` keys in VoiceOver); column headers are announced with each cell.
-- **Code blocks:** Use `Tab` to reach a code block's copy button (where rendered by GitHub or your docs viewer) and press `Enter`/`Space` to copy without selecting text manually. Inside scrollable code blocks, focus the block and use the horizontal/vertical arrow keys to pan.

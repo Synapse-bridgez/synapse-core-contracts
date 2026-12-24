@@ -58,46 +58,7 @@ Adopt Option A. Interaction with rollback (#83): if `LastUpgradeMigrated`,
 - **Follow-up:** Resumable multi-call migrations when a real oversized
   migration is designed.
 
-## Upgrade snapshot capture contract
-
-Before the WASM swap executes, `upgrade()` and `upgrade_and_migrate()` call
-`UpgradeSnapshot::capture_and_store`. The snapshot records exactly three
-fields:
-
-| Field | Source |
-|---|---|
-| `wasm_hash` | The hash of the currently-installed WASM (`StorageClient::get_wasm_hash`) |
-| `schema_version` | The on-chain schema version at call time (`StorageClient::get_schema_version`) |
-| `captured_at_ledger` | The current ledger sequence (`env.ledger().sequence()`) |
-
-No other state is captured. The snapshot is written to instance storage before
-the WASM swap so it survives into the new binary.
-
-### Schema version comparison
-
-`compare_schema_versions(env, manifest, from_version, to_version)` returns a
-[`SchemaDiff`] listing every manifest entry introduced strictly after
-`from_version` and up to and including `to_version`. Callers should check the
-returned `empty` flag:
-
-- **`empty == true`** — no additive changes are recorded in the range; the
-  diff is informational ("no structural changes between these versions") and is
-  not an error.
-- **`empty == false` and the diff is compatible** — proceed; the manifest
-  entries describe what the new WASM must handle.
-- **Incompatible diff** — the caller must abort the upgrade and return an
-  appropriate error (e.g. `SchemaVersionMismatch`) before swapping the WASM.
-  Under Soroban's transactional model, any `Err` return before the swap leaves
-  storage byte-identical to the pre-call state.
-
-For the rules that govern when a diff is considered compatible or
-incompatible, see [ADR-0006](./0006-schema-compat-range.md). For the guard
-that prevents an operator from supplying the wrong expected version, see
-[ADR-0003](./0003-upgrade-schema-version-guard.md).
-
 ## References
 
-- `src/migration.rs`, `src/lib.rs` — `upgrade_and_migrate`, `UpgradeSnapshot`
+- `src/migration.rs`, `src/lib.rs` — `upgrade_and_migrate`
 - `src/test_upgrade_safety.rs` — atomic revert test
-- [ADR-0003](./0003-upgrade-schema-version-guard.md) — schema-version guard
-- [ADR-0006](./0006-schema-compat-range.md) — compatibility range rules

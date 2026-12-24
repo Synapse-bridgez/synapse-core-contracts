@@ -111,7 +111,7 @@ make check
 `make check` locally means the same commit will pass CI.
 
 Each stage prints a `==> stage: <name>` banner before it runs. If a stage
-fails, `make check` prints `make check: stage '<name>' failed` and exits non-zero, so
+fails, `make check` prints `!! stage failed: <name>` and exits non-zero, so
 the failing stage is named directly in the output.
 
 | Target       | What it runs                                                    |
@@ -122,19 +122,6 @@ the failing stage is named directly in the output.
 | `make wasm`  | `cargo build --target wasm32-unknown-unknown --release`         |
 | `make build` | `cargo build --verbose` (quick debug build)                     |
 | `make check` | all of the above, in order                                      |
-
-### Schema migration check
-
-```bash
-make check-schema-migration
-```
-
-Verifies that the `schema_version()` reported by the release WASM has an exact
-matching entry in `migrations.toml`. Run this after any schema-version bump
-and before merging an upgrade-related PR. This target is **not** wired into
-`make check` — it requires a pre-built release WASM (`make wasm`) and is meant
-to be run explicitly as part of the upgrade workflow documented in
-`DEPLOYMENT.md`.
 
 ### Auto-fix formatting
 

@@ -1,14 +1,3 @@
-//! Shared types, constants, and the contract error enum.
-//!
-//! This module holds the minimal surface backing issues #469–#472: the
-//! `ContractError` enum (with a distinct code per admin guard for #469, a
-//! `ZeroAmount` code for #472, and a `TagLimitExceeded` code for #471 whose
-//! supplied count/limit travel in an event), the storage keys, and the
-//! `PauseState` snapshot returned by the `get_pause_state` query (#470).
-
-use soroban_sdk::{contracterror, contracttype, String};
-
-/// Maximum number of tags that may be attached to a single transaction.
 //! Shared types, storage keys, and error codes for `synapse-core-contract`.
 //!
 //! All persistent state is keyed through [`StorageKey`] so that storage layout
@@ -17,25 +6,11 @@ use soroban_sdk::{contracterror, contracttype, String};
 
 use soroban_sdk::{contracterror, contracttype, Address, BytesN, String};
 
-/// Maximum number of tags allowed per transaction (issue #471).
+/// Storage keys used by the contract.
 ///
-/// Maximum number of tags that may be attached to a single transaction.
-///
-/// Enforced by `validate_tags` in `src/validation.rs` and
-/// `crate::storage::add_transaction_tag`. When the bound is exceeded the
-/// contract emits a `taglimit` event carrying the supplied count and the
-/// limit (issue #471).
-///
-/// # Rationale
-///
-/// Each tag is a `String` stored in the per-transaction tag list, so the
-/// bound caps the worst-case storage and CPU cost of a tag write. The value
-/// of 10 is chosen to stay within the resource budget documented in
-/// `COST_MODEL.md` and `resource_baseline.toml`: it keeps the tag list small
-/// enough that a single transaction's tag storage and the linear scan in
-/// `validate_tags` remain well under the per-invocation CPU and memory
-/// ceilings, while still allowing callers to attach a useful set of labels.
-/// Raising this constant requires re-checking those budget numbers.
+/// Enforced by `crate::storage::add_transaction_tag`. When the bound is
+/// exceeded the contract emits a `taglimit` event carrying the supplied count
+/// and the limit (issue #471).
 pub const MAX_TAGS_PER_TRANSACTION: u32 = 10;
 
 /// Storage keys for the minimal contract state.
@@ -71,32 +46,6 @@ pub enum DataKey {
 }
 
 /// Snapshot of the contract's pause state, returned by `get_pause_state`.
-#[contracttype]
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct PauseState {
-    /// Whether the contract is currently paused.
-    pub paused: bool,
-    /// The reason recorded when pause was engaged, if any.
-    pub reason: Option<String>,
-}
-
-/// A minimal on-chain transaction record.
-#[contracttype]
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct Transaction {
-    /// The transaction identifier.
-    pub id: u64,
-    /// The transferred amount.
-    pub amount: i128,
-}
-
-/// Contract error codes.
-///
-/// Every variant is a stable, documented code (see `docs/error-codes.md`).
-/// The admin guards in `crate::admin` each return a distinct variant
-/// (issue #469) so a caller can tell which precondition failed.
-#[contracterror]
-#[derive(Copy, Clone, Debug, Eq, PartialEq)]
 /// Every persistent entry is namespaced under one of these variants so that
 /// upgrades can reason about the full storage surface.
 ///
@@ -117,9 +66,29 @@ pub struct Transaction {
 /// `src/test_pause.rs` pins this exact encoding for every variant.
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct PauseState {
-    pub paused: bool,
-    pub reason: Option<String>,
+pub enum StorageKey {
+    /// Contract administrator address.
+    Admin,
+    /// Primary relay signer address.
+    RelaySigner,
+    /// Whether the contract has been initialised.
+    Initialised,
+    /// Schema version of the persisted state.
+    SchemaVersion,
+    /// Monotonic counter used to allocate transaction ids.
+    TxCounter,
+    /// A transaction record keyed by its id.
+    Transaction(u64),
+    /// Idempotency key -> transaction id mapping.
+    IdempotencyKey(String),
+    /// Registered callback endpoint for a transaction.
+    Callback(u64),
+    /// Pause flag.
+    Paused,
+    /// Relay signer set used for quorum-based upgrades.
+    RelaySignerSet,
+    /// Quorum threshold for the relay signer set.
+    RelayThreshold,
 }
 
 /// Lifecycle status of a registered transaction.
@@ -130,7 +99,6 @@ pub enum TransactionStatus {
     Pending = 0,
     Completed = 1,
     Failed = 2,
-    Processing = 3,
 }
 
 /// Type of callback being registered.
@@ -211,16 +179,14 @@ pub enum ContractError {
     TreasuryNotInitialized = 25,
     /// A tag failed validation (issue #566). The payload carries the
     /// offending tag string so callers can identify which entry was rejected.
-    InvalidTag = 26,
+    InvalidTag(String) = 26,
+    /// `quorum_met` failed: no relay signers are registered (issue #563).
+    NoRelaySigners = 25,
+    /// `quorum_met` failed: the relay threshold has not been set (issue #563).
+    RelayThresholdNotSet = 26,
     /// `quorum_met` failed: fewer valid signers than the threshold (issue #563).
     InsufficientRelaySigners = 27,
-/// A checked storage accessor found no value for the requested `DataKey`
-    /// variant (issue #578). Returned by the `*_checked` accessors in
-    /// `src/storage.rs` so callers can distinguish "not set" from a storage
-    /// read failure.
-    UnknownDataKey = 28,
-    /// The contract has already been initialised.
-    AlreadyInitialised = 28,
+    AlreadyInitialised = 1,
     NotInitialised = 2,
     Unauthorized = 3,
     InvalidAmount = 4,
@@ -238,12 +204,5 @@ pub enum ContractError {
     DuplicateRelaySigner = 16,
     /// A relay threshold of zero was supplied (issue #540). The threshold must
     /// be at least 1 so `quorum_met` cannot be trivially satisfied.
-    InvalidThreshold = 29,
-    /// An unrecognised schema change direction was supplied (issue #622).
-    UnknownSchemaChangeDirection = 30,
+    InvalidThreshold = 25,
 }
-
-impl core::fmt::Display for ContractError {
-    fn fmt(&self, f: &mu
-
-/* … truncated 2665 chars — edit only what you need near the top … */

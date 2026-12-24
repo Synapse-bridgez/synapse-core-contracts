@@ -62,7 +62,24 @@ any events restored by issues #32–#40.
 > The consumer guide (`docs/event-consumer-guide.md`) and
 > `event_conformance_manifest.toml` must agree with this row.
 
-## 3. Explicitly excluded topics
+## 3. Upgrade events
+
+The timelocked upgrade lifecycle emits four events from the `emit_upgrade_*`
+helpers in `events_restoration.rs`. The flow itself is specified in
+[ADR 0004 — timelocked upgrade](docs/adr/0004-timelocked-upgrade.md) and
+[ADR 0005 — upgrade and migrate](docs/adr/0005-upgrade-and-migrate.md).
+
+| Topic | Fields (`#[contracttype]`, declaration order) | Emitting entry point | When emitted |
+| --- | --- | --- | --- |
+| `up_prop` | `version: u32`, `proposer: Address`, `eta: u64` | `emit_upgrade_proposed` | When an upgrade is proposed and scheduled behind the timelock. |
+| `up_fin` | `version: u32`, `by: Address` | `emit_upgrade_finalized` | When a scheduled upgrade is finalized after the timelock has elapsed. |
+| `up_canc` | `version: u32`, `by: Address` | `emit_upgrade_cancelled` | When a pending upgrade is cancelled before it is finalized. |
+| `up_rb` | `version: u32`, `by: Address` | `emit_upgrade_rollback` | When an upgrade is rolled back to the previous version. |
+
+> **Note on upgrade ordering:** `up_fin` is the terminal event of the upgrade
+> flow and is emitted only after all preceding upgrade events (see §6).
+
+## 4. Explicitly excluded topics
 
 The following eight topics were **removed** in commit `5f66065` because they
 were never emitted by any code path:
@@ -84,7 +101,7 @@ this wave demonstrably restores a real emitter for it — that is, a
 `#[contractimpl]` entry point that triggers it. Absent all three, the topic
 stays out.
 
-## 4. Cross-check against README
+## 5. Cross-check against README
 
 The README's "Live emitters today" list is:
 
@@ -97,7 +114,7 @@ this catalogue ever disagree, this file — as validated by the conformance test
 against `src/events.rs` — is authoritative, and the README must be updated to
 match.
 
-## 5. Maintenance
+## 6. Maintenance
 
 - Add or change an event only together with its emitter in `src/events.rs` and
   its entry point in the `#[contractimpl]` block.
@@ -106,7 +123,7 @@ match.
 - Do not add speculative or "planned" events. This document describes what the
   contract emits today, not what it might emit later.
 
-## 6. Event Ordering Guarantees
+## 7. Event Ordering Guarantees
 
 This section records the guaranteed emission order for every entry point that
 emits **two or more** events in a single invocation. Entry points that only ever
@@ -138,18 +155,4 @@ emit a single event make no ordering claim and are not listed here.
 
 Entry points that emit only a single event require no ordering claim and are
 intentionally omitted from the table above. Ordering guarantees are only
-meaningful when two or more events are emitted in one invocation.
-
-## Transaction Lifecycle Terminal Branches
-
-The transaction state machine has two terminal branches:
-
-- **`Failed`** — reachable from any non-terminal state via `fail_transaction`.
-- **`Cancelled`** — reachable only from `Pending`/`Processing` via `cancel_transaction`; emits the `cancel` event. `Completed`/`Failed` are rejected with `CannotCancel`, and an already-`Cancelled` transaction is rejected with `AlreadyCancelled`.
-
-### Verification
-
-Each multi-event entry point above has a dedicated ordering-assertion test that
-checks the position of events in the emitted events vector. These tests are
-collected and verified together to keep this document in sync with the
-contract's behavior.
+recorded for multi-event entry points.
